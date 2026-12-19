@@ -1,0 +1,169 @@
+@import "tailwindcss";
+
+/* Fashionista — neutral surfaces, photos first, high-contrast labels.
+   Brand accents: thread gold + kaftan wine. */
+@theme {
+  --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-bodoni), "Didot", "Bodoni 72", Georgia, serif;
+
+  /* Blue Charcoal theme (#010d1a): near-black charcoal with a deep blue undertone. */
+  --color-surface: #010d1a;        /* page */
+  --color-raised: #0a1828;         /* sheets, cards that float */
+  --color-canvas: #112236;         /* inputs, chips, hover */
+  --color-line: #1d3047;
+  --color-ink: #f1f5f9;            /* text */
+  --color-ink-2: #c5d0dd;
+  --color-muted: #8fa0b5;          /* 7.4:1 on the page */
+
+  /* Primary action: thread gold on navy, the classic pairing. */
+  --color-primary: #f4b740;
+  --color-primary-2: #ffc95e;
+  --color-on-primary: #010d1a;
+
+  /* Cloth colours. Plain name = deep jewel fill (white text on it);
+     -ink = bright version for text/icons on navy; -soft = tint behind -ink text. */
+  --color-indigo: #3447b5;
+  --color-indigo-2: #4157cf;
+  --color-indigo-ink: #a3afff;
+  --color-indigo-soft: rgb(124 140 255 / 0.16);
+  --color-emerald: #0f7a57;        /* ready-made, WhatsApp, verified */
+  --color-emerald-2: #11916a;
+  --color-emerald-ink: #52d6a4;
+  --color-emerald-soft: rgb(82 214 164 / 0.14);
+  --color-magenta: #a62a6b;        /* embroidery */
+  --color-magenta-ink: #f383be;
+  --color-magenta-soft: rgb(243 131 190 / 0.14);
+  --color-gold: #f4b740;           /* sewing patterns, woven accents */
+  --color-gold-ink: #f4b740;
+  --color-gold-soft: rgb(244 183 64 / 0.14);
+  --color-gold-deep: #8a5a00;
+  --color-coral: #ff6369;          /* likes */
+  --color-coral-ink: #ff9599;      /* errors, report */
+  --color-coral-soft: rgb(255 99 105 / 0.14);
+  --color-coral-deep: #a8283a;
+  --color-focus: #9db4ff;
+
+  /* legacy aliases used by the loader/logo */
+  --color-thread: var(--color-gold);
+  --color-thread-ink: var(--color-gold-ink);
+  --color-like: var(--color-coral);
+
+  --radius-card: 0.75rem;
+  --animate-tape-unroll: tape-unroll 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  --animate-tape-spin: tape-spin 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  --animate-heart-pop: heart-pop 0.7s ease-out forwards;
+  --animate-sheet-up: sheet-up 0.22s ease-out;
+  --animate-fade-in: fade-in 0.2s ease-out;
+
+  @keyframes tape-unroll {
+    0%   { stroke-dashoffset: 120; }
+    45%  { stroke-dashoffset: 0; }
+    55%  { stroke-dashoffset: 0; }
+    100% { stroke-dashoffset: 120; }
+  }
+  @keyframes tape-spin {
+    0%   { transform: rotate(0deg); }
+    45%  { transform: rotate(-300deg); }
+    55%  { transform: rotate(-300deg); }
+    100% { transform: rotate(0deg); }
+  }
+  @keyframes heart-pop {
+    0%   { transform: scale(0); opacity: 0; }
+    15%  { transform: scale(1.2); opacity: 0.95; }
+    30%  { transform: scale(0.95); }
+    45%,80% { transform: scale(1); opacity: 0.95; }
+    100% { transform: scale(1); opacity: 0; }
+  }
+  @keyframes sheet-up {
+    from { transform: translateY(24px); opacity: 0; }
+    to   { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+  }
+}
+
+html {
+  color-scheme: dark;
+  -webkit-tap-highlight-color: transparent;
+  --weave-1: #3f56d6;
+  --weave-2: #f4b740;
+  --weave-3: #ff6369;
+  --weave-4: #17a673;
+  --weave-5: #f3f4fb;
+  --weave-6: #d2489a;
+}
+body {
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* Obvious, consistent keyboard focus */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Signature: an aso-oke selvedge, the woven edge of the cloth. Indigo, gold, coral,
+   palm green and gele magenta in uneven widths, with fine weft lines over the top. */
+.selvedge {
+  background:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.22) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(
+      90deg,
+      var(--weave-1) 0 18px,
+      var(--weave-2) 18px 22px,
+      var(--weave-3) 22px 32px,
+      var(--weave-2) 32px 34px,
+      var(--weave-4) 34px 48px,
+      var(--weave-5) 48px 50px,
+      var(--weave-6) 50px 60px,
+      var(--weave-2) 60px 64px
+    );
+}
+/* Same cloth, running down the page (desktop sidebar edge). */
+.selvedge-v {
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.22) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(
+      180deg,
+      var(--weave-1) 0 18px,
+      var(--weave-2) 18px 22px,
+      var(--weave-3) 22px 32px,
+      var(--weave-2) 32px 34px,
+      var(--weave-4) 34px 48px,
+      var(--weave-5) 48px 50px,
+      var(--weave-6) 50px 60px,
+      var(--weave-2) 60px 64px
+    );
+}
+/* Woven ring around makers (our version of a story ring). */
+.ring-woven {
+  background: conic-gradient(
+    from 200deg,
+    var(--weave-1) 0 17%,
+    var(--weave-2) 17% 24%,
+    var(--weave-3) 24% 41%,
+    var(--weave-2) 41% 46%,
+    var(--weave-4) 46% 64%,
+    var(--weave-6) 64% 83%,
+    var(--weave-2) 83% 89%,
+    var(--weave-1) 89%
+  );
+}
+
+/* Horizontal scrollers without visible scrollbars (tabs, carousels) */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

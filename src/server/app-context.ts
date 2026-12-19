@@ -1,0 +1,29 @@
+import { revalidateTag } from "next/cache";
+import { getDb } from "./db/client";
+import { env } from "./env";
+import type { Ctx, Storage } from "./ports";
+import { supabaseStorage } from "./storage/supabase";
+
+export const FEED_TAG = "feed";
+
+let storageSingleton: Storage | undefined;
+export function appStorage(): Storage {
+  if (!storageSingleton) {
+    const e = env();
+    storageSingleton = supabaseStorage(e.NEXT_PUBLIC_SUPABASE_URL, e.SUPABASE_SECRET_KEY);
+  }
+  return storageSingleton;
+}
+
+/** Context for code running inside Next.js (route handlers, server components). */
+export function appCtx(): Ctx {
+  const e = env();
+  return {
+    db: getDb(),
+    storage: appStorage(),
+    siteUrl: e.NEXT_PUBLIC_SITE_URL,
+    guestSecret: e.GUEST_TOKEN_SECRET,
+    // expire: 0 → the next feed read is fresh; moderated posts never linger.
+    publicChanged: () => revalidateTag(FEED_TAG, { expire: 0 }),
+  };
+}
