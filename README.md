@@ -16,7 +16,7 @@ Fashionista brings the fashion ecosystem into one place. Designers, tailors, emb
 - Supabase: Postgres, Auth and Storage
 - Drizzle ORM on postgres.js
 - A separate image worker (`worker/index.ts`) that resizes uploads to WebP with sharp
-- Sendchamp for phone verification codes; free console mode in development
+- Phone verification: a free WhatsApp check confirmed by staff, or Sendchamp text codes; console mode in development
 - Vitest for unit tests, Playwright for browser tests
 
 ## Project layout
@@ -51,7 +51,10 @@ Requires Node.js 20.9 or later and pnpm.
 
 Photos stay "processing" until the worker is running.
 
-In development, phone codes are printed in the server log (`SMS_PROVIDER=console`). Set `SMS_PROVIDER=sendchamp` with a funded Sendchamp account to send real codes. Console mode is refused in production unless `ALLOW_CONSOLE_SMS=1`.
+In development, phone codes are printed in the server log (`SMS_PROVIDER=console`). Console mode is refused in production unless `ALLOW_CONSOLE_SMS=1`. There are two real options:
+
+- `SMS_PROVIDER=whatsapp` (free): the maker gets a 6-digit code and a button that opens WhatsApp with the message ready, addressed to `WHATSAPP_VERIFY_NUMBER`. They send it from WhatsApp on the number they're verifying. A staff member opens the review desk's Phones tab, checks the message came from that number, and types in the code. The code must match, so staff can't pass a check without the maker's message. Checks last 3 days.
+- `SMS_PROVIDER=sendchamp`: Sendchamp texts the code and the maker types it in. Needs a funded Sendchamp account.
 
 ## Scripts
 
@@ -106,9 +109,62 @@ Load tests run from a home computer measure that computer's internet link to the
 
 ## Running in production
 
-- **Database connections:** the app uses Supabase's transaction pooler (`DATABASE_URL`, port 6543); scripts and the worker use `DATABASE_URL_DIRECT`. `DB_POOL_MAX` sets connections per app process (default 10).
+- **Database connections:** the app uses Supabase's transaction pooler (`DATABASE_URL`, port 6543); the image worker uses it too. Migrations and other scripts use `DATABASE_URL_DIRECT`. `DB_POOL_MAX` sets connections per app process (default 10).
 - **Prepared statements:** `DB_PREPARE=1` makes each query one round trip instead of two. It worked through the pooler on the test project; try it on the app project before turning it on there.
 - **Stuck transactions:** migration 0007 makes the database end any session left idle inside a transaction after 30 seconds, so a crashed app process can't keep posts locked.
 - **Feed cache:** the feed is cached briefly. Routine edits refresh it in the background; hiding, removing or unpublishing a post clears it at once.
 - **Rate limits:** per-IP limits read `X-Forwarded-For`. Host the app behind a proxy that sets this header itself, such as Vercel, so it can't be faked.
 - **Image worker:** run it as its own long-lived process. Add workers if the photo queue age (shown by `/api/v1/health`) keeps rising.
+
+## Deploying
+
+The web app runs on Vercel. The image worker is a long-running process, which Vercel can't host, so it runs on a small separate host such as Railway, Render or Fly.io.
+
+### Before the first deploy
+
+1. **Database:** run `pnpm db:migrate` against the app project, so every migration up to 0007 is applied.
+2. **Storage:** run `pnpm storage:setup` once against the app project to create the two photo buckets.
+3. **Supabase Auth** (Authentication → URL configuration):
+   - Set Site URL to the live address, for example `https://fashionista.vercel.app`.
+   - Add `https://<live address>/auth/callback` to Redirect URLs. Sign-up and password-reset links come back there.
+   - To let preview deployments sign people in too, also add `https://*-<vercel-team>.vercel.app/auth/callback`.
+4. **Email:** Supabase's built-in email sends only a few messages an hour. Set up your own SMTP provider (Authentication → Emails → SMTP settings) before inviting makers, or sign-up and reset emails will stop arriving.
+5. **Phone checks:** for the pilot, use the free WhatsApp check (`SMS_PROVIDER=whatsapp`). Choose the WhatsApp number makers will message, and make sure someone on the team checks the review desk's Phones tab at least daily: makers can't put posts live until their phone is verified. Switch to Sendchamp later if staff checks become too much work.
+
+### Vercel
+
+- Import the GitHub repository. Vercel detects Next.js and pnpm (from `packageManager`). If the install step fails on the pnpm version, add the environment variable `ENABLE_EXPERIMENTAL_COREPACK=1`.
+- `vercel.json` pins the functions to Frankfurt (`fra1`), next to the database. Without it, Vercel runs them in Washington, D.C. and every query crosses the Atlantic.
+- Vercel's free Hobby plan is for non-commercial use only. Move to Pro before the marketplace earns money.
+- Environment variables (Settings → Environment Variables):
+
+| Variable | Value |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | app project URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | app project publishable key |
+| `SUPABASE_SECRET_KEY` | app project secret key (server only, never prefix with `NEXT_PUBLIC_`) |
+| `DATABASE_URL` | transaction pooler, port 6543 |
+| `DATABASE_URL_DIRECT` | session pooler or direct connection |
+| `GUEST_TOKEN_SECRET` | a new random value, at least 32 characters; don't reuse the development one |
+| `NEXT_PUBLIC_SITE_URL` | the live address, no trailing slash |
+| `MEDIA_ORIGINALS_BUCKET`, `MEDIA_PUBLIC_BUCKET` | only if the bucket names differ from the defaults |
+| `SMS_PROVIDER` | `whatsapp` for the pilot (or `sendchamp`) |
+| `WHATSAPP_VERIFY_NUMBER` | the team's WhatsApp number, e.g. `+2348030000000` (with `whatsapp`) |
+| `SENDCHAMP_API_KEY`, `SENDCHAMP_SENDER`, `SENDCHAMP_CHANNEL` | from the Sendchamp dashboard (with `sendchamp` only) |
+| `DB_POOL_MAX` | optional; leave unset at first |
+
+Changing a `NEXT_PUBLIC_` variable only takes effect after a new deploy.
+
+### Image worker
+
+- Start command: `pnpm worker`. It needs no build step and no open port.
+- Environment variables: `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `GUEST_TOKEN_SECRET` (the same values as on Vercel), plus the bucket names if you changed them.
+- Pick a region in or near Frankfurt.
+- Keep one worker running. Without it, new photos stay in "processing" and posts can't be published.
+
+### After deploying
+
+1. Open `/api/v1/health`. It should show `"ok": true`, a `dbMs` of a few milliseconds (a large number means the app isn't running in Frankfurt), and an `imageQueueAgeSeconds` near 0.
+2. Sign up as a maker, check the confirmation email arrives, verify a phone (send the WhatsApp code, then confirm it from the review desk's Phones tab), and upload a photo. The photo should finish processing within a minute.
+3. Publish a post and check it appears on the home feed. Then hide it from the review desk and check it disappears straight away.
+4. The feed cache lives in each server instance's memory. On Vercel instances come and go, so watch home feed speed in the first weeks. If it is often slow, try Next's `"use cache: remote"`.

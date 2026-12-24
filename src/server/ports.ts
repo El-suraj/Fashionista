@@ -12,9 +12,21 @@ export interface Storage {
   publicUrl(bucket: string, key: string): string;
 }
 
-/** Sends and checks one-time phone codes (Tier 1). Sendchamp in production; a console stand-in in development and tests. */
+/** Sends and checks one-time phone codes (Tier 1): Sendchamp, the free WhatsApp check, or a console stand-in in development and tests. */
 export interface PhoneVerifier {
-  readonly name: "console" | "sendchamp";
+  readonly name: "console" | "sendchamp" | "whatsapp";
+  /**
+   * Set when the maker sends the code to us instead (the free WhatsApp check): send() only
+   * makes a reference, the maker is shown the code, and staff confirm it from the review desk.
+   */
+  readonly inbound?: {
+    /** Our WhatsApp number, e.g. +2348030000000. */
+    number: string;
+    /** The code for a reference, to show the maker again. Null if the reference isn't ours. */
+    revealCode(reference: string): string | null;
+    /** A link that opens WhatsApp with the message ready to send. */
+    link(code: string): string;
+  };
   /** Send a code. The returned reference stays on the server and is what confirm() checks against. */
   send(input: { phone: string; firstName: string; minutes: number; length: number }): Promise<{ reference: string }>;
   /** True when the code is right. Throws only when the provider can't be reached or answers unexpectedly. */

@@ -1,17 +1,22 @@
 // Tier 1 verification: text a one-time code to the maker's phone, then check it.
+// Or, with the free WhatsApp check, the maker sends us a code and staff confirm it.
 // The phone stays private; only "Phone verified" is ever shown publicly.
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, like, ne, sql } from "drizzle-orm";
+import { z } from "zod";
 import { accounts, makerProfiles, phoneVerifications } from "../db/schema";
-import { AppError, invalid } from "../errors";
+import { AppError, invalid, notFound } from "../errors";
 import { normalizePhone } from "../lib/text";
 import { rateLimit } from "../lib/rate-limit";
 import type { Ctx, PhoneVerifier } from "../ports";
 import { maskPhone } from "../phone/console";
-import { recordVerifiedPhone, type Actor } from "./makers";
+import { audit } from "./audit";
+import { recordVerifiedPhone, requireModerator, type Actor } from "./makers";
 
 export const CODE_LENGTH = 6;
 export const CODE_MINUTES = 10;
 export const MAX_TRIES = 5;
+/** WhatsApp checks wait for a person on our side, so they last longer than a texted code. */
+export const INBOUND_HOURS = 72;
 
 const NOT_SWITCHED_ON = "Phone verification isn't switched on yet. Please try again later.";
 
@@ -52,7 +57,8 @@ export async function startPhoneVerification(ctx: Ctx, verifier: PhoneVerifier |
   }
 
   // A new code replaces any earlier one for this account.
-  const expiresAt = sql`now() + make_interval(mins => ${CODE_MINUTES})`;
+  const minutes = verifier.inbound ? INBOUND_HOURS * 60 : CODE_MINUTES;
+  const expiresAt = sql`now() + make_interval(mins => ${minutes})`;
   await ctx.db
     .insert(phoneVerifications)
     .values({ accountId: actor.accountId, phone, reference, attempts: 0, expiresAt })
@@ -61,13 +67,44 @@ export async function startPhoneVerification(ctx: Ctx, verifier: PhoneVerifier |
       set: { phone, reference, attempts: 0, expiresAt, createdAt: sql`now()` },
     });
 
-  return { phone, minutes: CODE_MINUTES, devMode: verifier.name === "console" };
+  return {
+    phone,
+    minutes,
+    devMode: verifier.name === "console",
+    whatsapp: verifier.inbound ? whatsappStep(verifier.inbound, reference) : undefined,
+  };
+}
+
+function whatsappStep(inbound: NonNullable<PhoneVerifier["inbound"]>, reference: string) {
+  const code = inbound.revealCode(reference);
+  if (!code) return undefined;
+  return { code, number: inbound.number, link: inbound.link(code) };
+}
+
+/**
+ * How this server checks phones, and the maker's waiting WhatsApp check if there is one,
+ * so the studio can show the same code again after a reload.
+ */
+export async function phoneCheckStatus(ctx: Ctx, verifier: PhoneVerifier | null, actor: Actor | null) {
+  requireAccount(actor);
+  const mode = !verifier ? "off" : verifier.inbound ? "whatsapp" : "code";
+  if (!verifier?.inbound) return { mode, pending: null };
+  const [row] = await ctx.db
+    .select({ phone: phoneVerifications.phone, reference: phoneVerifications.reference, expiresAt: phoneVerifications.expiresAt })
+    .from(phoneVerifications)
+    .where(and(eq(phoneVerifications.accountId, actor.accountId), gt(phoneVerifications.expiresAt, sql`now()`)))
+    .limit(1);
+  const step = row && whatsappStep(verifier.inbound, row.reference);
+  return { mode, pending: step ? { phone: row.phone, expiresAt: row.expiresAt.toISOString(), ...step } : null };
 }
 
 /** Step 2: check the code. On success the phone is recorded on the account (Tier 1). */
 export async function confirmPhoneVerification(ctx: Ctx, verifier: PhoneVerifier | null, actor: Actor | null, rawPhone: string, code: string) {
   requireAccount(actor);
   if (!verifier) throw new AppError("unavailable", NOT_SWITCHED_ON);
+  if (verifier.inbound) {
+    throw new AppError("conflict", "Our team confirms WhatsApp checks. Your studio shows \"Phone verified\" once they have.");
+  }
   if (!new RegExp(`^\\d{${CODE_LENGTH}}$`).test(code)) throw invalid({ code: `Enter the ${CODE_LENGTH}-digit code` });
   const phone = normalizePhone(rawPhone);
   if (!phone) throw invalid({ phone: "Enter a valid phone number" });
@@ -100,4 +137,90 @@ export async function confirmPhoneVerification(ctx: Ctx, verifier: PhoneVerifier
   await recordVerifiedPhone(ctx.db, actor.accountId, row.phone);
   await ctx.db.delete(phoneVerifications).where(eq(phoneVerifications.accountId, actor.accountId));
   return { phone: row.phone };
+}
+
+// ---------------------------------------------------------------------------
+// Staff side of the WhatsApp check
+// ---------------------------------------------------------------------------
+
+/** Waiting WhatsApp checks, oldest first (moderators only). Staff see the full number to compare. */
+export async function listPhoneChecks(ctx: Ctx, actor: Actor | null) {
+  requireModerator(actor);
+  const rows = await ctx.db
+    .select({
+      accountId: phoneVerifications.accountId,
+      phone: phoneVerifications.phone,
+      createdAt: phoneVerifications.createdAt,
+      expiresAt: phoneVerifications.expiresAt,
+      email: accounts.email,
+      displayName: makerProfiles.displayName,
+      handle: makerProfiles.handle,
+    })
+    .from(phoneVerifications)
+    .innerJoin(accounts, eq(accounts.id, phoneVerifications.accountId))
+    .leftJoin(makerProfiles, eq(makerProfiles.accountId, phoneVerifications.accountId))
+    .where(and(like(phoneVerifications.reference, "wa.%"), gt(phoneVerifications.expiresAt, sql`now()`)))
+    .orderBy(asc(phoneVerifications.createdAt))
+    .limit(200);
+  return rows.map((r) => ({
+    accountId: r.accountId,
+    phone: r.phone,
+    requestedAt: r.createdAt.toISOString(),
+    expiresAt: r.expiresAt.toISOString(),
+    email: r.email,
+    maker: r.handle ? { handle: r.handle, displayName: r.displayName! } : null,
+  }));
+}
+
+const staffCode = z.object({ code: z.string().trim().regex(new RegExp(`^\\d{${CODE_LENGTH}}$`), `Enter the ${CODE_LENGTH}-digit code from the message`) });
+
+/**
+ * A staff member saw a WhatsApp message from the maker's number and types in the code it held.
+ * The code must match, so a check can't be passed without the maker's actual message.
+ */
+export async function confirmPhoneCheck(ctx: Ctx, verifier: PhoneVerifier | null, actor: Actor | null, accountId: string, raw: unknown) {
+  requireModerator(actor);
+  if (!verifier?.inbound) throw new AppError("conflict", "WhatsApp checks aren't switched on.");
+  const { code } = staffCode.parse(raw);
+  if (!z.uuid().safeParse(accountId).success) throw notFound("Check not found");
+  await rateLimit(ctx.db, `kyc-staff:account:${actor.accountId}`, 120, 3600);
+
+  const [row] = await ctx.db
+    .update(phoneVerifications)
+    .set({ attempts: sql`${phoneVerifications.attempts} + 1` })
+    .where(and(eq(phoneVerifications.accountId, accountId), like(phoneVerifications.reference, "wa.%")))
+    .returning({
+      phone: phoneVerifications.phone,
+      reference: phoneVerifications.reference,
+      attempts: phoneVerifications.attempts,
+      expired: sql<boolean>`${phoneVerifications.expiresAt} <= now()`,
+    });
+  if (!row) throw notFound("This check is no longer waiting. The maker may have started a new one.");
+  if (row.expired) throw invalid({ code: "This check has expired. Ask the maker to start a new one." });
+  if (row.attempts > MAX_TRIES) throw invalid({ code: "Too many wrong codes. Ask the maker to start a new check." });
+  if (!(await verifier.confirm(row.reference, code))) {
+    throw invalid({ code: "That isn't the code for this number. Check the message came from this number." });
+  }
+
+  await ctx.db.transaction(async (tx) => {
+    await recordVerifiedPhone(tx, accountId, row.phone);
+    await tx.delete(phoneVerifications).where(eq(phoneVerifications.accountId, accountId));
+    await audit(tx, { actorAccountId: actor.accountId, action: "phone.verified", entity: "account", entityId: accountId, data: { phone: maskPhone(row.phone), via: "whatsapp" } });
+  });
+  return { accountId, phoneVerified: true };
+}
+
+/** Staff turn a check down (for example, the message came from a different number). The maker can start again. */
+export async function declinePhoneCheck(ctx: Ctx, actor: Actor | null, accountId: string) {
+  requireModerator(actor);
+  if (!z.uuid().safeParse(accountId).success) throw notFound("Check not found");
+  await ctx.db.transaction(async (tx) => {
+    const gone = await tx
+      .delete(phoneVerifications)
+      .where(and(eq(phoneVerifications.accountId, accountId), like(phoneVerifications.reference, "wa.%")))
+      .returning({ phone: phoneVerifications.phone });
+    if (!gone.length) throw notFound("This check is no longer waiting.");
+    await audit(tx, { actorAccountId: actor.accountId, action: "phone.declined", entity: "account", entityId: accountId, data: { phone: maskPhone(gone[0].phone) } });
+  });
+  return { accountId, declined: true };
 }

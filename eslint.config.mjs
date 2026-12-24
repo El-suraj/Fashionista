@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Build output of the browser tests and perf runs.
+    ".next-*/**",
+    // Scratch scripts (gitignored).
+    "tests/.tmp/**",
   ]),
 ]);
 

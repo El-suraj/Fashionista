@@ -30,7 +30,7 @@ export function ProfileSettings() {
           </header>
 
           <div className="space-y-5 px-4">
-            <Panel id="verify" title="Verification" note="Tier 1: confirm a phone number by text message. You need it to put posts live.">
+            <Panel id="verify" title="Verification" note="Tier 1: confirm your phone number. You need it to put posts live.">
               <PhoneVerify me={me} onVerified={refresh} />
             </Panel>
 

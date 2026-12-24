@@ -106,3 +106,8 @@ export function bestSrc(src: Record<string, string>, target = 640): string {
   const w = widths.find((x) => x >= target) ?? widths[widths.length - 1];
   return src[String(w)];
 }
+
+/** "+2348031112222" → "+234 803 111 2222", the way WhatsApp shows Nigerian numbers. Others are left as they are. */
+export function spacedPhone(p: string): string {
+  return /^\+234\d{10}$/.test(p) ? `+234 ${p.slice(4, 7)} ${p.slice(7, 10)} ${p.slice(10)}` : p;
+}

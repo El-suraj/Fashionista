@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { bestSrc, formatPrice, SELLING_TYPE_LABEL, timeAgoLong } from "@/lib/format";
+import { bestSrc, formatPrice, SELLING_TYPE_LABEL, spacedPhone, timeAgoLong } from "@/lib/format";
 import { firstError, type Me } from "@/lib/studio";
 import type { PriceCovers, PriceKind, SellingType } from "@/lib/types";
 import { TapeSpinner } from "@/components/brand/TapeLoader";
@@ -55,6 +55,15 @@ interface ReportedSuggestion {
   lastReportAt: string | null;
   listing: { slug: string; heading: string | null };
   maker: { handle: string; displayName: string };
+}
+
+interface PhoneCheck {
+  accountId: string;
+  phone: string;
+  requestedAt: string;
+  expiresAt: string;
+  email: string | null;
+  maker: { handle: string; displayName: string } | null;
 }
 
 const REASON: Record<Reason, { label: string; tone: string }> = {
@@ -145,17 +154,19 @@ function useItems<T>(path: string) {
   return { items, setItems, error, reload };
 }
 
-type Tab = "posts" | "suggestions" | "decided";
+type Tab = "posts" | "suggestions" | "phones" | "decided";
 
 function Desk({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>("posts");
   const cases = useItems<Case>("/moderation/cases?state=open");
   const suggestions = useItems<ReportedSuggestion>("/moderation/suggestions");
+  const phones = useItems<PhoneCheck>("/moderation/phone-checks");
   const late = cases.items?.filter((c) => c.ageHours > TARGET_HOURS).length ?? 0;
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
     { id: "posts", label: "Posts", count: cases.items?.length },
     { id: "suggestions", label: "Suggestions", count: suggestions.items?.length },
+    { id: "phones", label: "Phones", count: phones.items?.length },
     { id: "decided", label: "Decided" },
   ];
 
@@ -168,7 +179,7 @@ function Desk({ me }: { me: Me }) {
         </div>
         <h1 className="mt-4 font-display text-[2.25rem] leading-tight font-bold text-ink">Review desk</h1>
         <p className="mt-1 max-w-xl text-[15px] text-ink-2">
-          Posts and suggestions hidden by shopper reports. Aim to decide within 24 hours; 78 hours is the limit.
+          Posts and suggestions hidden by shopper reports, and makers waiting for a phone check. Aim to decide on reports within 24 hours; 78 hours is the limit.
         </p>
         {cases.items && (
           <p className="mt-3 text-sm text-ink-2" aria-live="polite">
@@ -189,7 +200,7 @@ function Desk({ me }: { me: Me }) {
         )}
       </header>
 
-      <div role="tablist" aria-label="Review desk" className="mt-6 flex border-b border-line px-4 lg:px-6">
+      <div role="tablist" aria-label="Review desk" className="mt-6 flex overflow-x-auto border-b border-line px-4 lg:px-6">
         {tabs.map((t) => (
           <button
             key={t.id}
@@ -198,7 +209,7 @@ function Desk({ me }: { me: Me }) {
             aria-selected={tab === t.id}
             aria-controls={`rpanel-${t.id}`}
             onClick={() => setTab(t.id)}
-            className={`relative flex h-12 flex-1 items-center justify-center gap-2 text-[15px] font-semibold sm:flex-none sm:px-6 ${
+            className={`relative flex h-12 flex-1 shrink-0 items-center justify-center gap-2 px-3 text-[15px] font-semibold whitespace-nowrap sm:flex-none sm:px-6 ${
               tab === t.id ? "text-ink" : "text-muted hover:text-ink-2"
             }`}
           >
@@ -233,6 +244,12 @@ function Desk({ me }: { me: Me }) {
             <SuggestionQueue items={suggestions.items} onDone={(id) => suggestions.setItems((l) => l?.filter((x) => x.id !== id) ?? null)} />
           ) : (
             <Loading error={suggestions.error} onRetry={suggestions.reload} />
+          ))}
+        {tab === "phones" &&
+          (phones.items ? (
+            <PhoneQueue items={phones.items} onDone={(id) => phones.setItems((l) => l?.filter((x) => x.accountId !== id) ?? null)} />
+          ) : (
+            <Loading error={phones.error} onRetry={phones.reload} />
           ))}
         {tab === "decided" && <Decided />}
       </div>
@@ -511,6 +528,112 @@ function SuggestionQueue({ items, onDone }: { items: ReportedSuggestion[]; onDon
         </li>
       ))}
     </ul>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp phone checks
+// ---------------------------------------------------------------------------
+
+function PhoneQueue({ items, onDone }: { items: PhoneCheck[]; onDone: (accountId: string) => void }) {
+  if (items.length === 0) {
+    return <Empty title="No phone checks waiting" text="When a maker asks to verify their phone on WhatsApp, their request waits here." />;
+  }
+  return (
+    <div className="space-y-4">
+      <p className="max-w-xl text-sm text-ink-2">
+        Open Fashionista&rsquo;s WhatsApp. For each maker, find their message, check it came from the number shown here, then type the
+        6-digit code it contains. If the number doesn&rsquo;t match, decline the check.
+      </p>
+      <ul className="space-y-3">
+        {items.map((c) => (
+          <li key={c.accountId}>
+            <PhoneCheckCard c={c} onDone={() => onDone(c.accountId)} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PhoneCheckCard({ c, onDone }: { c: PhoneCheck; onDone: () => void }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState<"verify" | "decline" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const codeId = useId();
+
+  async function act(kind: "verify" | "decline") {
+    setBusy(kind);
+    setError(null);
+    try {
+      if (kind === "verify") await api(`/moderation/phone-checks/${c.accountId}`, { method: "POST", json: { code } });
+      else await api(`/moderation/phone-checks/${c.accountId}`, { method: "DELETE" });
+      toast(kind === "verify" ? "Phone verified" : "Check declined. The maker can start again.");
+      onDone();
+    } catch (e) {
+      setError(e instanceof ApiError && e.fields ? Object.values(e.fields)[0] : firstError(e));
+      setBusy(null);
+    }
+  }
+
+  return (
+    <form
+      noValidate
+      className="rounded-2xl bg-raised p-5 ring-1 ring-line"
+      onSubmit={(e) => {
+        e.preventDefault();
+        act("verify");
+      }}
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="font-display text-2xl font-bold text-ink tabular-nums">{spacedPhone(c.phone)}</p>
+        <p className="text-xs text-muted">Asked {timeAgoLong(c.requestedAt).toLowerCase()}</p>
+      </div>
+      <p className="mt-1 min-w-0 text-sm break-words text-ink-2">
+        {c.maker ? (
+          <Link href={`/m/${c.maker.handle}`} className="font-semibold text-gold-ink hover:underline">
+            {c.maker.displayName}
+          </Link>
+        ) : (
+          "No maker page yet"
+        )}
+        {c.email && <> · {c.email}</>}
+      </p>
+      <div className="mt-4 flex flex-wrap items-end gap-2">
+        <div>
+          <label htmlFor={codeId} className="block text-sm font-semibold text-ink">
+            Code from their message
+          </label>
+          <input
+            id={codeId}
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={6}
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+            className="mt-1 h-11 w-40 rounded-xl bg-surface px-3 text-center text-lg tracking-[0.3em] text-ink tabular-nums ring-1 ring-line outline-none focus:ring-2 focus:ring-focus"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={busy !== null || code.length !== 6}
+          className="h-11 rounded-xl bg-emerald px-5 font-semibold text-white hover:bg-emerald-2 disabled:opacity-50"
+        >
+          {busy === "verify" ? <TapeSpinner label="Verifying" /> : "Verify phone"}
+        </button>
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={() => act("decline")}
+          className="h-11 rounded-xl px-4 font-semibold text-coral-ink ring-1 ring-coral-ink/40 hover:bg-coral-soft disabled:opacity-50"
+        >
+          {busy === "decline" ? <TapeSpinner label="Declining" /> : "Decline"}
+        </button>
+      </div>
+      <div className="mt-3">
+        <FormError error={error} />
+      </div>
+    </form>
   );
 }
 

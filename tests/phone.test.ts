@@ -2,11 +2,20 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { AppError } from "@/server/errors";
 import { getActorByAuthUser } from "@/server/modules/makers";
-import { confirmPhoneVerification, MAX_TRIES, startPhoneVerification } from "@/server/modules/phone";
+import {
+  confirmPhoneCheck,
+  confirmPhoneVerification,
+  declinePhoneCheck,
+  listPhoneChecks,
+  MAX_TRIES,
+  phoneCheckStatus,
+  startPhoneVerification,
+} from "@/server/modules/phone";
 import { consolePhoneVerifier } from "@/server/phone/console";
 import { SmsProviderError, sendchampPhoneVerifier } from "@/server/phone/sendchamp";
+import { whatsappPhoneVerifier } from "@/server/phone/whatsapp";
 import type { PhoneVerifier } from "@/server/ports";
-import { closeDb, makeMaker, testCtx, wipe } from "./helpers";
+import { closeDb, makeMaker, makeModerator, testCtx, wipe } from "./helpers";
 
 let ctx: Awaited<ReturnType<typeof testCtx>>;
 let sent: { phone: string; code: string }[];
@@ -196,5 +205,113 @@ describe("Sendchamp adapter", () => {
     const { f } = fakeFetch([{ status: 403, body: { code: 403, error: "insufficient funds", status: "error" } }]);
     const v = sendchampPhoneVerifier({ apiKey: "key_123", fetch: f });
     await expect(v.send({ phone: "+2348031112222", firstName: "Amaka", minutes: 10, length: 6 })).rejects.toThrow(/insufficient funds/);
+  });
+});
+
+describe("WhatsApp phone check (maker sends the code, staff confirm)", () => {
+  const wa = () => whatsappPhoneVerifier({ secret: "test-secret-test-secret-test-secret", number: "+234 801 000 0000" });
+
+  it("gives the maker a code and a WhatsApp link, and shows the same code again later", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "0803 111 2222");
+    expect(r.minutes).toBe(72 * 60);
+    expect(r.whatsapp?.code).toMatch(/^\d{6}$/);
+    expect(r.whatsapp?.number).toBe("+2348010000000");
+    expect(r.whatsapp?.link).toBe(`https://wa.me/2348010000000?text=${encodeURIComponent(`Fashionista phone check: ${r.whatsapp?.code}`)}`);
+
+    const pending = await ctx.db.execute<{ reference: string }>(sql`select reference from phone_verifications where account_id = ${actor.accountId}`);
+    expect(pending[0].reference).not.toContain(r.whatsapp!.code);
+
+    const status = await phoneCheckStatus(ctx, v, actor);
+    expect(status).toMatchObject({ mode: "whatsapp", pending: { phone: "+2348031112222", code: r.whatsapp!.code } });
+  });
+
+  it("the maker can't confirm it themselves", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    const err = await confirmPhoneVerification(ctx, v, actor, "08031112222", r.whatsapp!.code).catch((e) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("conflict");
+  });
+
+  it("staff see the waiting check and verify it with the code from the message", async () => {
+    const actor = await unverifiedMaker();
+    const staff = await makeModerator(ctx);
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+
+    const items = await listPhoneChecks(ctx, staff);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ accountId: actor.accountId, phone: "+2348031112222" });
+
+    const bad = await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: wrong(r.whatsapp!.code) }).catch((e) => e);
+    expect(fieldError(bad, "code")).toMatch(/isn't the code/);
+
+    await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: r.whatsapp!.code });
+    const after = await getActorByAuthUser(ctx.db, await authUserOf(actor.accountId));
+    expect(after?.phoneVerified).toBe(true);
+    expect(await listPhoneChecks(ctx, staff)).toHaveLength(0);
+    const audits = await ctx.db.execute(sql`select 1 from audit_events where action = 'phone.verified' and entity_id = ${actor.accountId}`);
+    expect(audits).toHaveLength(1);
+  });
+
+  it("only staff can list, verify or decline checks", async () => {
+    const actor = await unverifiedMaker();
+    const other = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    for (const call of [
+      () => listPhoneChecks(ctx, other),
+      () => confirmPhoneCheck(ctx, v, other, actor.accountId, { code: r.whatsapp!.code }),
+      () => declinePhoneCheck(ctx, other, actor.accountId),
+    ]) {
+      const err = await call().catch((e) => e);
+      expect((err as AppError).code).toBe("forbidden");
+    }
+  });
+
+  it("declining removes the check so the maker starts again", async () => {
+    const actor = await unverifiedMaker();
+    const staff = await makeModerator(ctx);
+    const v = wa();
+    await startPhoneVerification(ctx, v, actor, "08031112222");
+    await declinePhoneCheck(ctx, staff, actor.accountId);
+    expect(await listPhoneChecks(ctx, staff)).toHaveLength(0);
+    expect((await phoneCheckStatus(ctx, v, actor)).pending).toBeNull();
+  });
+
+  it("an expired check is refused and no longer listed", async () => {
+    const actor = await unverifiedMaker();
+    const staff = await makeModerator(ctx);
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    await ctx.db.execute(sql`update phone_verifications set expires_at = now() - interval '1 minute' where account_id = ${actor.accountId}`);
+    expect(await listPhoneChecks(ctx, staff)).toHaveLength(0);
+    const err = await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: r.whatsapp!.code }).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/expired/);
+  });
+
+  it("after too many wrong codes even the right one needs a new check", async () => {
+    const actor = await unverifiedMaker();
+    const staff = await makeModerator(ctx);
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    for (let i = 0; i < MAX_TRIES; i++) {
+      await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: wrong(r.whatsapp!.code) }).catch(() => {});
+    }
+    const err = await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: r.whatsapp!.code }).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/Too many/);
+  });
+
+  it("a number already verified on another account is refused before a check starts", async () => {
+    await makeMaker(ctx); // verified on +23480300…; take its number
+    const [{ verified_phone }] = await ctx.db.execute<{ verified_phone: string }>(
+      sql`select verified_phone from accounts where verified_phone is not null limit 1`,
+    );
+    const actor = await unverifiedMaker();
+    const err = await startPhoneVerification(ctx, wa(), actor, verified_phone).catch((e) => e);
+    expect(fieldError(err, "phone")).toMatch(/already verified/);
   });
 });
