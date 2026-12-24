@@ -92,8 +92,10 @@ export function timeAgo(iso: string, now = Date.now()): string {
 }
 
 /** Best <img srcset> for a variant map. */
-export function srcSet(src: Record<string, string>): string {
+/** `max` drops variants wider than it (e.g. keep phones off the 1080 file). */
+export function srcSet(src: Record<string, string>, max = Infinity): string {
   return Object.entries(src)
+    .filter(([w]) => Number(w) <= max)
     .sort(([a], [b]) => Number(a) - Number(b))
     .map(([w, url]) => `${url} ${w}w`)
     .join(", ");

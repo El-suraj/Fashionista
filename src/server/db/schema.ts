@@ -34,6 +34,16 @@ export const accounts = pgTable("accounts", {
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 
+/** A pending Tier 1 code: the provider's reference, never the code itself. One per account. */
+export const phoneVerifications = pgTable("phone_verifications", {
+  accountId: uuid("account_id").primaryKey(),
+  phone: text("phone").notNull(),
+  reference: text("reference").notNull(),
+  attempts: integer("attempts").notNull().default(0),
+  expiresAt: ts("expires_at").notNull(),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
 export const makerProfiles = pgTable("maker_profiles", {
   id: uuid("id").primaryKey().defaultRandom(),
   accountId: uuid("account_id").notNull().unique(),

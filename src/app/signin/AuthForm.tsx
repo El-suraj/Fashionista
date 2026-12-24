@@ -198,7 +198,7 @@ export function AuthForm() {
           error={fields.password}
         />
         {!signup && (
-          <button type="button" onClick={() => switchTo("forgot")} className="-mt-1 text-sm font-semibold text-gold-ink hover:underline">
+          <button type="button" onClick={() => switchTo("forgot")} className="-mt-2 -mb-1 self-start py-1 text-sm font-semibold text-gold-ink hover:underline">
             Forgot password?
           </button>
         )}

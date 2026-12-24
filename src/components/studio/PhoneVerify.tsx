@@ -14,6 +14,7 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
   const [step, setStep] = useState<"phone" | "code">("phone");
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
+  const [devMode, setDevMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -58,8 +59,9 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
       onSubmit={(e) => {
         e.preventDefault();
         run(async () => {
-          const r = await api<{ phone: string }>("/me/phone/code", { method: "POST", json: { phone } });
+          const r = await api<{ phone: string; devMode: boolean }>("/me/phone/code", { method: "POST", json: { phone } });
           setPhone(r.phone);
+          setDevMode(r.devMode);
           setStep("code");
         });
       }}
@@ -72,7 +74,7 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
         placeholder="0803 000 0000"
         value={phone}
         onChange={(e) => setPhone(e.target.value)}
-        hint="We'll text you a 6-digit code. This number stays private."
+        hint="We'll send you a 6-digit code. This number stays private."
         error={fields.phone}
       />
       <FormError error={error} />
@@ -110,9 +112,15 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
         maxLength={6}
         value={code}
         onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+        hint="The code works for 10 minutes."
         error={fields.code}
         className="h-12 w-full rounded-xl bg-canvas px-3 text-center text-xl tracking-[0.4em] text-ink ring-1 ring-line outline-none focus:ring-2 focus:ring-focus"
       />
+      {devMode && (
+        <p role="note" className="rounded-xl bg-gold-soft px-3 py-2.5 text-sm text-gold-ink">
+          Development mode: no text was sent. The code is printed in the terminal running the app.
+        </p>
+      )}
       <FormError error={error} />
       <div className="flex flex-wrap gap-2">
         <PrimaryButton type="submit" busy={busy} disabled={code.length !== 6}>

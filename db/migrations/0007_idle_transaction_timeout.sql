@@ -1,0 +1,11 @@
+-- End database sessions that sit inside an open transaction doing nothing.
+--
+-- Found in the load test (Dec 2026): when an app process stops in the middle of a
+-- transaction (a crash, a deploy, a serverless function cut off), Supabase's transaction
+-- pooler can keep the server session open "idle in transaction", still holding its row
+-- locks. Sessions stayed like that for 19 minutes, blocking edits and deletes on those posts.
+--
+-- No app transaction waits on anything but its own next statement (photo resizing runs
+-- outside any transaction), so 30 seconds is far above normal and short enough to recover.
+-- Applies to new sessions of the role the app connects as.
+alter role current_user set idle_in_transaction_session_timeout = '30s';

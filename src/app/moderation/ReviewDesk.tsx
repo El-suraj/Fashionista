@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { bestSrc, formatPrice, SELLING_TYPE_LABEL, timeAgoLong } from "@/lib/format";
-import { firstError } from "@/lib/studio";
+import { firstError, type Me } from "@/lib/studio";
 import type { PriceCovers, PriceKind, SellingType } from "@/lib/types";
 import { TapeSpinner } from "@/components/brand/TapeLoader";
 import { Column } from "@/components/layout/Column";
@@ -68,12 +69,45 @@ const TARGET_HOURS = 24;
 
 // ---------------------------------------------------------------------------
 
+/** Staff often use shared or borrowed devices: signing out is one tap from the desk. */
+function StaffSignOut({ email }: { email: string | null }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      {email && (
+        <span className="hidden min-w-0 truncate text-sm text-muted sm:block" title={email}>
+          {email}
+        </span>
+      )}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          try {
+            await api("/auth/signout", { method: "POST", json: {} });
+            toast("Signed out");
+            router.replace("/signin");
+          } catch {
+            setBusy(false);
+            toast("Couldn't sign you out. Check your connection and try again.");
+          }
+        }}
+        className="inline-flex h-10 shrink-0 items-center rounded-full px-4 text-sm font-semibold text-ink ring-1 ring-line hover:bg-canvas disabled:opacity-50"
+      >
+        {busy ? "Signing out…" : "Sign out"}
+      </button>
+    </div>
+  );
+}
+
 export function ReviewDesk() {
   return (
     <StudioGate>
       {(me) =>
         me.role === "moderator" ? (
-          <Desk />
+          <Desk me={me} />
         ) : (
           <Column className="px-4 py-16 text-center">
             <h1 className="font-display text-[2rem] leading-tight font-bold text-ink">This area is for the Fashionista team</h1>
@@ -113,7 +147,7 @@ function useItems<T>(path: string) {
 
 type Tab = "posts" | "suggestions" | "decided";
 
-function Desk() {
+function Desk({ me }: { me: Me }) {
   const [tab, setTab] = useState<Tab>("posts");
   const cases = useItems<Case>("/moderation/cases?state=open");
   const suggestions = useItems<ReportedSuggestion>("/moderation/suggestions");
@@ -128,7 +162,10 @@ function Desk() {
   return (
     <Column size="wide" className="pb-16 lg:pt-8">
       <header className="px-4 pt-6 lg:px-6">
-        <div aria-hidden="true" className="selvedge h-1.5 w-24 rounded-full" />
+        <div className="flex items-center justify-between gap-3">
+          <div aria-hidden="true" className="selvedge h-1.5 w-24 shrink-0 rounded-full" />
+          <StaffSignOut email={me.email} />
+        </div>
         <h1 className="mt-4 font-display text-[2.25rem] leading-tight font-bold text-ink">Review desk</h1>
         <p className="mt-1 max-w-xl text-[15px] text-ink-2">
           Posts and suggestions hidden by shopper reports. Aim to decide within 24 hours; 78 hours is the limit.

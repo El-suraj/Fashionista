@@ -152,7 +152,7 @@ export async function updateListing(
     })
     .catch(mapDbError);
 
-  if (result.status === "published") ctx.publicChanged();
+  if (result.status === "published") ctx.publicChanged("soon");
   return result;
 }
 
@@ -211,7 +211,7 @@ export async function publishListing(ctx: Ctx, actor: Actor | null, listingId: s
     await audit(tx, { actorAccountId: actor.accountId, action: "listing.publish", entity: "listing", entityId: listingId });
     return published;
   });
-  ctx.publicChanged();
+  ctx.publicChanged("soon");
   return row;
 }
 
@@ -324,25 +324,55 @@ function toOwnerView(
 
 const designInput = z
   .object({
-    title: z.string().trim().min(2).max(80),
-    creditedMakerHandle: z.string().trim().toLowerCase().nullish(),
-    creditedName: z.string().trim().min(2).max(80).nullish(),
+    title: z.string().trim().min(2, "Give the design a name").max(80, "80 characters max"),
+    creditedMakerHandle: z.string().trim().toLowerCase().max(40).nullish(),
+    creditedName: z.string().trim().min(2, "At least 2 characters").max(80, "80 characters max").nullish(),
   })
   .refine((d) => d.creditedMakerHandle || d.creditedName, {
     message: "Credit a Fashionista maker or type the designer's name.",
     path: ["creditedName"],
   });
 
-export async function createDesign(ctx: Ctx, actor: Actor | null, raw: unknown) {
+/** A maker's own design credits, ready to show: "Original design by <creditName>". */
+export interface MyDesign {
+  id: string;
+  title: string;
+  creditName: string;
+  creditHandle: string | null;
+  createdAt: string;
+}
+
+async function loadMyDesigns(db: Tx, makerId: string, id?: string): Promise<MyDesign[]> {
+  const rows = await db
+    .select({
+      id: designs.id,
+      title: designs.title,
+      creditedName: designs.creditedName,
+      creditHandle: makerProfiles.handle,
+      creditMakerName: makerProfiles.displayName,
+      createdAt: designs.createdAt,
+    })
+    .from(designs)
+    .leftJoin(makerProfiles, eq(makerProfiles.id, designs.creditedMakerId))
+    .where(id ? and(eq(designs.createdByMakerId, makerId), eq(designs.id, id)) : eq(designs.createdByMakerId, makerId))
+    .orderBy(desc(designs.createdAt));
+  return rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    creditName: r.creditMakerName ?? r.creditedName ?? "",
+    creditHandle: r.creditHandle,
+    createdAt: r.createdAt.toISOString(),
+  }));
+}
+
+export async function createDesign(ctx: Ctx, actor: Actor | null, raw: unknown): Promise<MyDesign> {
   requireMaker(actor);
   const input = designInput.parse(raw);
   let creditedMakerId: string | null = null;
   if (input.creditedMakerHandle) {
-    const m = await ctx.db
-      .select({ id: makerProfiles.id })
-      .from(makerProfiles)
-      .where(eq(makerProfiles.handle, input.creditedMakerHandle.replace(/^@/, "")))
-      .limit(1);
+    const handle = input.creditedMakerHandle.replace(/^@/, "");
+    if (handle === actor.makerHandle) throw invalid({ creditedMakerHandle: "That's you. Your own designs don't need a credit." });
+    const m = await ctx.db.select({ id: makerProfiles.id }).from(makerProfiles).where(eq(makerProfiles.handle, handle)).limit(1);
     if (!m[0]) throw invalid({ creditedMakerHandle: "No maker with that handle." });
     creditedMakerId = m[0].id;
   }
@@ -352,13 +382,14 @@ export async function createDesign(ctx: Ctx, actor: Actor | null, raw: unknown) 
       createdByMakerId: actor.makerId,
       title: input.title,
       creditedMakerId,
-      creditedName: input.creditedName ?? null,
+      // A linked maker is credited by their current name; a typed name is only for people not on Fashionista.
+      creditedName: creditedMakerId ? null : (input.creditedName ?? null),
     })
-    .returning();
-  return d;
+    .returning({ id: designs.id });
+  return (await loadMyDesigns(ctx.db, actor.makerId, d.id))[0];
 }
 
-export async function listMyDesigns(ctx: Ctx, actor: Actor | null) {
+export async function listMyDesigns(ctx: Ctx, actor: Actor | null): Promise<MyDesign[]> {
   requireMaker(actor);
-  return ctx.db.select().from(designs).where(eq(designs.createdByMakerId, actor.makerId)).orderBy(desc(designs.createdAt));
+  return loadMyDesigns(ctx.db, actor.makerId);
 }

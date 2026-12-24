@@ -75,7 +75,7 @@ export function ContactsForm({ me, onSaved }: { me: Me; onSaved: () => void | Pr
           </div>
         ))}
         {links.length < 5 && (
-          <button type="button" onClick={() => setLinks([...links, ""])} className="text-sm font-semibold text-gold-ink hover:underline">
+          <button type="button" onClick={() => setLinks([...links, ""])} className="-my-2 self-start py-2 text-sm font-semibold text-gold-ink hover:underline">
             Add a link
           </button>
         )}

@@ -10,7 +10,7 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     setupFiles: ["tests/setup.ts"],
     fileParallelism: false, // one shared test database
-    testTimeout: 30_000,
+    testTimeout: 90_000, // a cloud test database is ~130 ms per query; some tests run hundreds
     hookTimeout: 60_000,
   },
 });

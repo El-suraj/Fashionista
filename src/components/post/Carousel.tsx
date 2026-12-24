@@ -1,9 +1,14 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { preload } from "react-dom";
 import { srcSet, bestSrc } from "@/lib/format";
 import type { PublicImage } from "@/lib/types";
 import { ChevronLeftIcon } from "@/components/ui/icons";
+
+const PHONE = "(max-width: 480px)";
+const NOT_PHONE = "(min-width: 481px)";
+const PHONE_MAX = 640;
 
 /**
  * Swipeable photo set (scroll-snap) with position dots. 4:5 portrait crop for
@@ -48,23 +53,34 @@ export function Carousel({
         aria-roledescription="carousel"
         aria-label={`${title} — ${images.length} photo${images.length === 1 ? "" : "s"}`}
       >
-        {images.map((img, i) => (
-          // eslint-disable-next-line @next/next/no-img-element -- worker-produced, pre-sized CDN variants
-          <img
-            key={img.id}
-            src={bestSrc(img.src, 640)}
-            srcSet={srcSet(img.src)}
-            sizes="(max-width: 480px) 100vw, 470px"
-            alt={img.alt || `${title}, photo ${i + 1} of ${images.length}`}
-            width={img.width ?? 1080}
-            height={img.height ?? 1350}
-            loading={priority && i === 0 ? "eager" : "lazy"}
-            fetchPriority={priority && i === 0 ? "high" : "auto"}
-            decoding="async"
-            draggable={false}
-            className="h-full w-full shrink-0 snap-center select-none object-cover"
-          />
-        ))}
+        {images.map((img, i) => {
+          const first = priority && i === 0;
+          // Phones get the 640 variant at most: 1080 is ~3x the bytes for no visible gain on a
+          // 360-430px screen, and it decides when the first post shows on 4G.
+          const phoneSet = srcSet(img.src, PHONE_MAX);
+          if (first) {
+            preload(bestSrc(img.src, PHONE_MAX), { as: "image", imageSrcSet: phoneSet, imageSizes: "100vw", media: PHONE, fetchPriority: "high" });
+            preload(bestSrc(img.src, 640), { as: "image", imageSrcSet: srcSet(img.src), imageSizes: "470px", media: NOT_PHONE, fetchPriority: "high" });
+          }
+          return (
+            <picture key={img.id} className="h-full w-full shrink-0 snap-center">
+              <source media={PHONE} srcSet={phoneSet} sizes="100vw" />
+              <img
+                src={bestSrc(img.src, 640)}
+                srcSet={srcSet(img.src)}
+                sizes="470px"
+                alt={img.alt || `${title}, photo ${i + 1} of ${images.length}`}
+                width={img.width ?? 1080}
+                height={img.height ?? 1350}
+                loading={first ? "eager" : "lazy"}
+                fetchPriority={first ? "high" : "auto"}
+                decoding="async"
+                draggable={false}
+                className="h-full w-full select-none object-cover"
+              />
+            </picture>
+          );
+        })}
       </div>
 
       {images.length > 1 && (

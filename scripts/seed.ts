@@ -17,6 +17,7 @@ import { publishListing } from "@/server/modules/catalog/maker";
 import { reportListing, resolveCase, HIDE_THRESHOLD } from "@/server/modules/moderation";
 import { drain } from "@/server/worker-core";
 import { renderArt } from "./seed/art";
+import { fetchPhoto, photoAlt, PHOTOS } from "./seed/photos";
 import { loadSeedUsers, upsertSeedUser } from "./seed/users";
 import { artFor, LISTINGS, MAKERS, MODERATOR_EMAIL, MODERATOR_PHONE_N, REPORT_DEMO, seedEmail, seedPhone, SUGGESTIONS } from "./seed/data";
 
@@ -144,9 +145,16 @@ async function main() {
       listingIds.set(l.heading, row.id);
       if (l.tags?.length) await ctx.db.insert(listingTags).values(l.tags.map((tag) => ({ listingId: row.id, tag })));
 
-      for (let v = 0; v < l.images; v++) {
-        const art = await renderArt(artFor(l, i, v as 0 | 1 | 2));
-        await addAsset(makerId, row.id, "listing", art, "image/jpeg", v === 0 ? (l.alt ?? `${l.heading}`) : `${l.heading} — detail ${v}`, v);
+      // Real photos (Unsplash, see seed/photos.ts); the drawn art is the offline fallback.
+      // SEED_PHOTOS=off skips the downloads (browser tests seed offline and faster).
+      const wanted = process.env.SEED_PHOTOS === "off" ? [] : (PHOTOS[l.heading] ?? []);
+      const photos = await Promise.all(wanted.map(fetchPhoto)).catch((e: Error) => {
+        log(`photo download failed for "${l.heading}", using drawn art (${e.message})`);
+        return null;
+      });
+      const bodies = photos?.length ? photos : await Promise.all(Array.from({ length: l.images }, (_, v) => renderArt(artFor(l, i, v as 0 | 1 | 2))));
+      for (const [v, body] of bodies.entries()) {
+        await addAsset(makerId, row.id, "listing", body, "image/jpeg", photoAlt(l.heading, l.alt, v), v);
       }
       if (l.state === "draft_failed_upload") {
         // An upload that never completed: the draft survives untouched.

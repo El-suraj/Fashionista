@@ -118,7 +118,7 @@ export async function upsertProfile(ctx: Ctx, actor: Actor | null, raw: unknown)
       .values({ accountId: actor.accountId, ...values })
       .onConflictDoUpdate({ target: makerProfiles.accountId, set: values })
       .returning();
-    ctx.publicChanged(); // name / city show on feed cards
+    ctx.publicChanged("soon"); // name / city show on feed cards
     return rows[0];
   } catch (e) {
     if (isUniqueViolation(e, "maker_profiles_handle_key")) throw invalid({ handle: "That handle is taken." });

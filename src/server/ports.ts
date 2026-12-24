@@ -12,12 +12,27 @@ export interface Storage {
   publicUrl(bucket: string, key: string): string;
 }
 
+/** Sends and checks one-time phone codes (Tier 1). Sendchamp in production; a console stand-in in development and tests. */
+export interface PhoneVerifier {
+  readonly name: "console" | "sendchamp";
+  /** Send a code. The returned reference stays on the server and is what confirm() checks against. */
+  send(input: { phone: string; firstName: string; minutes: number; length: number }): Promise<{ reference: string }>;
+  /** True when the code is right. Throws only when the provider can't be reached or answers unexpectedly. */
+  confirm(reference: string, code: string): Promise<boolean>;
+}
+
 /** Everything a module function needs from the outside world. */
 export interface Ctx {
   db: DB;
   storage: Storage;
   siteUrl: string;
   guestSecret: string;
-  /** Called after a commit that changes what the public feed shows. */
-  publicChanged(): void;
+  /**
+   * Called after a commit that changes what the public feed shows.
+   * "now" (default): the next feed read is fresh. For anything that must disappear at once:
+   *   hide, remove, unpublish, a deleted photo.
+   * "soon": the feed keeps serving its copy while one fresh copy is built in the background
+   *   (a few seconds). For routine edits and publishes, so busy makers don't keep the feed cache empty.
+   */
+  publicChanged(urgency?: "now" | "soon"): void;
 }

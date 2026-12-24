@@ -102,6 +102,16 @@ export interface OwnerListing {
   media: OwnerMedia[];
 }
 
+/** One of the maker's design credits: shown on a post as "Original design by <creditName>". */
+export interface MyDesign {
+  id: string;
+  title: string;
+  creditName: string;
+  /** Set when the designer is a Fashionista maker: the post links to their page. */
+  creditHandle: string | null;
+  createdAt: string;
+}
+
 /** `tone` sits on the dark page; `solid` sits on top of photos, where tints wash out. */
 export const STATUS_LABEL: Record<ListingStatus, { label: string; tone: string; solid: string }> = {
   draft: { label: "Draft", tone: "bg-canvas text-ink-2 ring-1 ring-line", solid: "bg-surface/90 text-ink" },

@@ -100,6 +100,13 @@ body {
   font-family: var(--font-sans);
 }
 
+/* Browsers give <fieldset> min-inline-size: min-content, so a form section won't shrink
+   below its widest field and the page scrolls sideways on small phones (seen in the
+   post editor at 320-360px). Let fieldsets shrink like any other box. */
+fieldset {
+  min-inline-size: 0;
+}
+
 /* Obvious, consistent keyboard focus */
 :focus-visible {
   outline: 2px solid var(--color-focus);

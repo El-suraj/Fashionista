@@ -73,7 +73,7 @@ async function ListingDetail({ params }: { params: PageProps<"/l/[slug]">["param
         <section aria-label={`More from ${listing.maker.displayName}`} className="pt-6 lg:pt-12">
           <h2 className="flex items-baseline justify-between gap-3 px-3 pb-3 lg:border-t lg:border-line lg:px-0 lg:pt-8">
             <span className="font-display text-xl font-bold">More from {listing.maker.displayName}</span>
-            <Link href={`/m/${listing.maker.handle}`} className="shrink-0 text-sm font-semibold text-primary">
+            <Link href={`/m/${listing.maker.handle}`} className="-my-2 shrink-0 py-2 text-sm font-semibold text-primary">
               View profile
             </Link>
           </h2>

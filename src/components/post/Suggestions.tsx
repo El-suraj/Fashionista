@@ -50,17 +50,17 @@ function SuggestionItem({ s }: { s: PublicSuggestion }) {
         <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
           <time dateTime={s.createdAt}>{timeAgo(s.createdAt)}</time>
           {step === "idle" && (
-            <button type="button" onClick={() => setStep("confirm")} className="font-medium hover:text-coral-ink">
+            <button type="button" onClick={() => setStep("confirm")} className="-my-2 py-2 font-medium hover:text-coral-ink">
               Report
             </button>
           )}
           {(step === "confirm" || step === "sending") && (
             <span className="flex items-center gap-3" role="group" aria-label="Report this suggestion?">
               <span className="text-ink-2">Report this suggestion?</span>
-              <button type="button" onClick={report} disabled={step === "sending"} className="font-semibold text-coral-ink disabled:opacity-50">
+              <button type="button" onClick={report} disabled={step === "sending"} className="-my-2 py-2 font-semibold text-coral-ink disabled:opacity-50">
                 {step === "sending" ? "Reporting…" : "Report"}
               </button>
-              <button type="button" onClick={() => setStep("idle")} className="font-medium">
+              <button type="button" onClick={() => setStep("idle")} className="-my-2 py-2 font-medium">
                 Cancel
               </button>
             </span>

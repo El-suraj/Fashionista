@@ -83,17 +83,20 @@ function Explore({ counts }: { counts: DiscoveryCounts }) {
         <h2 id="explore-cats" className="mb-3 font-display text-xl font-bold">
           Browse by category
         </h2>
-        <ul className="grid grid-cols-3 gap-2">
-          {FEED_TABS.filter((t) => t.id !== "all").map((t) => {
+        {/* Phones: two across, the last card full width. Three across leaves ~70px per label on
+            a 320px phone, too narrow for "Embroidery" in Bodoni at a readable size. */}
+        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {FEED_TABS.filter((t) => t.id !== "all").map((t, i, all) => {
             const style = CATEGORY_STYLE[t.id as keyof typeof CATEGORY_STYLE];
+            const last = i === all.length - 1;
             return (
-              <li key={t.id}>
+              <li key={t.id} className={last ? "col-span-2 sm:col-span-1" : undefined}>
                 <Link
                   href={filterHref("/search", { tab: t.id })}
-                  className={`flex h-24 flex-col justify-end rounded-2xl p-3 transition-opacity hover:opacity-90 lg:h-32 ${style.solid}`}
+                  className={`flex h-20 flex-col justify-end rounded-2xl p-3 transition-opacity hover:opacity-90 sm:h-24 lg:h-32 ${style.solid}`}
                 >
-                  <span>
-                    <span className="block font-display text-[1.05rem] leading-tight font-bold lg:text-xl">{t.label}</span>
+                  <span className="min-w-0">
+                    <span className="block font-display text-[1.05rem] leading-tight font-bold break-words lg:text-xl">{t.label}</span>
                     <span className="text-xs opacity-85">
                       {counts.tabs[t.id]} {counts.tabs[t.id] === 1 ? "look" : "looks"}
                     </span>

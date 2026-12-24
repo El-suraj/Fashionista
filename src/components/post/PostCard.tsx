@@ -232,7 +232,7 @@ export function PostCard({
                     <button
                       type="button"
                       onClick={() => setExpanded(true)}
-                      className="text-muted"
+                      className="-my-1 py-1 text-muted"
                     >
                       more
                     </button>
@@ -282,7 +282,7 @@ export function PostCard({
             ) : (
               <>
                 {posted.length > 0 && <SuggestionList items={posted} />}
-                <Link href={href} className="block text-sm text-muted">
+                <Link href={href} className="-my-1 block py-1 text-sm text-muted">
                   View suggestions
                 </Link>
               </>

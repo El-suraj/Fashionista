@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
+import { ZodError } from "zod";
 import { AppError } from "@/server/errors";
-import { createDraft, publishListing, unpublishListing, updateListing, createDesign } from "@/server/modules/catalog/maker";
+import { createDraft, publishListing, unpublishListing, updateListing, createDesign, listMyDesigns } from "@/server/modules/catalog/maker";
 import { getPublicListing } from "@/server/modules/catalog/public";
 import { addReadyPhoto, closeDb, completeFields, makeMaker, publishedListing, testCtx, wipe } from "./helpers";
 
@@ -126,6 +127,33 @@ describe("Release check 2 — publish & edit", () => {
     expect(pub?.design?.creditName).toMatch(/^Maker \d+$/);
     // the designer can't edit the tailor's listing
     await expectAppError(updateListing(ctx, designer, l.id, u.version, { heading: "mine now" }), "forbidden");
+  });
+
+  it("design credits: a linked maker shows by their name, a typed name as written, never yourself or someone else's credit", async () => {
+    const designer = await makeMaker(ctx, { handle: "kemi.embroidery" });
+    const tailor = await makeMaker(ctx);
+    const linked = await createDesign(ctx, tailor, { title: "Lace bridal set", creditedMakerHandle: "@Kemi.Embroidery" });
+    expect(linked).toMatchObject({ title: "Lace bridal set", creditHandle: "kemi.embroidery" });
+    expect(linked.creditName).toMatch(/^Maker \d+$/);
+    const typed = await createDesign(ctx, tailor, { title: "Agbada pattern", creditedName: "A. Designer" });
+    expect(typed).toMatchObject({ creditName: "A. Designer", creditHandle: null });
+    expect((await listMyDesigns(ctx, tailor)).map((d) => d.id).sort()).toEqual([linked.id, typed.id].sort());
+
+    await expectAppError(createDesign(ctx, tailor, { title: "Mine", creditedMakerHandle: tailor.makerHandle }), "validation_failed", "creditedMakerHandle");
+    await expectAppError(createDesign(ctx, tailor, { title: "Ghost", creditedMakerHandle: "nobody.here" }), "validation_failed", "creditedMakerHandle");
+    // Missing designer: a validation error the API turns into a message on the name field.
+    const noOne = await createDesign(ctx, tailor, { title: "No one" }).catch((e) => e);
+    expect(noOne).toBeInstanceOf(ZodError);
+    expect((noOne as ZodError).issues[0].path).toEqual(["creditedName"]);
+
+    // A maker can only attach their own credits, and can remove one again.
+    const theirs = await createDesign(ctx, designer, { title: "Kemi's own", creditedName: "Guest designer" });
+    const d = await createDraft(ctx, tailor, completeFields);
+    await expectAppError(updateListing(ctx, tailor, d.id, d.version, { designId: theirs.id }), "validation_failed", "designId");
+    const withCredit = await updateListing(ctx, tailor, d.id, d.version, { designId: linked.id });
+    expect(withCredit.designId).toBe(linked.id);
+    const removed = await updateListing(ctx, tailor, d.id, withCredit.version, { designId: null });
+    expect(removed.designId).toBeNull();
   });
 
   it("unpublish hides the post publicly; republish keeps its original publish time", async () => {

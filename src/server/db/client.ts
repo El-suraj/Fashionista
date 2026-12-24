@@ -11,7 +11,10 @@ const g = globalThis as unknown as { __fxDb?: { db: DB; sql: postgres.Sql } };
 export function createDb(url: string, opts: { max?: number } = {}) {
   const sql = postgres(url, {
     max: opts.max ?? 10,
-    prepare: false, // required by Supabase's transaction pooler (port 6543)
+    // Off by default for Supabase's transaction pooler (port 6543). Unprepared queries with
+    // parameters cost an extra round trip each (the driver asks the server for their types
+    // first). DB_PREPARE=1 turns prepared statements on, for a pooler that supports them.
+    prepare: process.env.DB_PREPARE === "1",
     // One query per connection at a time. By default the driver pipelines extra
     // queries onto busy connections once all `max` are in use; through the
     // transaction pooler that can leave a server session stuck mid-statement
@@ -31,7 +34,10 @@ export function getDb(): DB {
   if (!g.__fxDb) {
     const url = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set. See .env.example.");
-    g.__fxDb = createDb(url);
+    // DB_POOL_MAX: connections per server process (default 10). Raise it only when the
+    // database is far away (each query holds a connection for a full round trip).
+    const max = Number(process.env.DB_POOL_MAX) || undefined;
+    g.__fxDb = createDb(url, { max });
   }
   return g.__fxDb.db;
 }

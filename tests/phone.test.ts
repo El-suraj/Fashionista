@@ -1,0 +1,200 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { AppError } from "@/server/errors";
+import { getActorByAuthUser } from "@/server/modules/makers";
+import { confirmPhoneVerification, MAX_TRIES, startPhoneVerification } from "@/server/modules/phone";
+import { consolePhoneVerifier } from "@/server/phone/console";
+import { SmsProviderError, sendchampPhoneVerifier } from "@/server/phone/sendchamp";
+import type { PhoneVerifier } from "@/server/ports";
+import { closeDb, makeMaker, testCtx, wipe } from "./helpers";
+
+let ctx: Awaited<ReturnType<typeof testCtx>>;
+let sent: { phone: string; code: string }[];
+let verifier: PhoneVerifier;
+beforeEach(async () => {
+  ctx = await testCtx();
+  await wipe(ctx.db);
+  sent = [];
+  verifier = consolePhoneVerifier({ secret: "test-secret-test-secret-test-secret", onCode: (phone, code) => sent.push({ phone, code }) });
+});
+afterAll(closeDb);
+
+const unverifiedMaker = () => makeMaker(ctx, { phoneVerified: false });
+const fieldError = (e: unknown, field: string) => (e instanceof AppError ? e.fields?.[field] : undefined);
+const wrong = (code: string) => (code === "000000" ? "111111" : "000000");
+
+async function authUserOf(accountId: string) {
+  const rows = await ctx.db.execute<{ auth_user_id: string }>(sql`select auth_user_id from accounts where id = ${accountId}`);
+  return rows[0].auth_user_id;
+}
+
+describe("Tier 1 phone verification", () => {
+  it("sends a code, and the right code verifies the phone and clears the pending code", async () => {
+    const actor = await unverifiedMaker();
+    const r = await startPhoneVerification(ctx, verifier, actor, "0803 111 2222");
+    expect(r).toMatchObject({ phone: "+2348031112222", minutes: 10, devMode: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].phone).toBe("+2348031112222");
+    expect(sent[0].code).toMatch(/^\d{6}$/);
+
+    const pending = await ctx.db.execute<{ reference: string }>(sql`select reference from phone_verifications where account_id = ${actor.accountId}`);
+    expect(pending[0].reference).not.toContain(sent[0].code); // the code itself is never stored
+
+    await confirmPhoneVerification(ctx, verifier, actor, "08031112222", sent[0].code);
+    const after = await getActorByAuthUser(ctx.db, await authUserOf(actor.accountId));
+    expect(after?.phoneVerified).toBe(true);
+    const left = await ctx.db.execute(sql`select 1 from phone_verifications where account_id = ${actor.accountId}`);
+    expect(left).toHaveLength(0);
+  });
+
+  it("a wrong code is refused and the phone stays unverified", async () => {
+    const actor = await unverifiedMaker();
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    const err = await confirmPhoneVerification(ctx, verifier, actor, "08031112222", wrong(sent[0].code)).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/didn't work/);
+    const after = await getActorByAuthUser(ctx.db, await authUserOf(actor.accountId));
+    expect(after?.phoneVerified).toBe(false);
+  });
+
+  it("a new code replaces the old one", async () => {
+    const actor = await unverifiedMaker();
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    const [first, second] = sent;
+    if (first.code !== second.code) {
+      const err = await confirmPhoneVerification(ctx, verifier, actor, "08031112222", first.code).catch((e) => e);
+      expect(fieldError(err, "code")).toBeTruthy();
+    }
+    await confirmPhoneVerification(ctx, verifier, actor, "08031112222", second.code);
+  });
+
+  it("the code only works for the number it was sent to", async () => {
+    const actor = await unverifiedMaker();
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    const err = await confirmPhoneVerification(ctx, verifier, actor, "08039998888", sent[0].code).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/Send a code to this number first/);
+  });
+
+  it("an expired code is refused", async () => {
+    const actor = await unverifiedMaker();
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    await ctx.db.execute(sql`update phone_verifications set expires_at = now() - interval '1 minute' where account_id = ${actor.accountId}`);
+    const err = await confirmPhoneVerification(ctx, verifier, actor, "08031112222", sent[0].code).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/expired/);
+  });
+
+  it(`after ${MAX_TRIES} wrong tries even the right code needs a new send`, async () => {
+    const actor = await unverifiedMaker();
+    await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    for (let i = 0; i < MAX_TRIES; i++) {
+      await confirmPhoneVerification(ctx, verifier, actor, "08031112222", wrong(sent[0].code)).catch(() => {});
+    }
+    const err = await confirmPhoneVerification(ctx, verifier, actor, "08031112222", sent[0].code).catch((e) => e);
+    expect(fieldError(err, "code")).toMatch(/Too many wrong tries/);
+  });
+
+  it("a number verified on another account is refused before any code is sent (codes cost money)", async () => {
+    const other = await makeMaker(ctx); // verified
+    const phone = (await ctx.db.execute<{ verified_phone: string }>(sql`select verified_phone from accounts where id = ${other.accountId}`))[0].verified_phone;
+    const actor = await unverifiedMaker();
+    const err = await startPhoneVerification(ctx, verifier, actor, phone).catch((e) => e);
+    expect(fieldError(err, "phone")).toMatch(/already verified/);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("an invalid number is refused before sending", async () => {
+    const actor = await unverifiedMaker();
+    const err = await startPhoneVerification(ctx, verifier, actor, "12345").catch((e) => e);
+    expect(fieldError(err, "phone")).toBeTruthy();
+    expect(sent).toHaveLength(0);
+  });
+
+  it("limits sends to 5 an hour per account", async () => {
+    const actor = await unverifiedMaker();
+    for (let i = 0; i < 5; i++) await startPhoneVerification(ctx, verifier, actor, "08031112222");
+    const err = await startPhoneVerification(ctx, verifier, actor, "08031112222").catch((e) => e);
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("rate_limited");
+    expect(sent).toHaveLength(5);
+  });
+
+  it("when the provider fails, the maker gets a plain message and nothing is stored", async () => {
+    const actor = await unverifiedMaker();
+    const broken: PhoneVerifier = {
+      name: "sendchamp",
+      send: async () => {
+        throw new SmsProviderError("Sendchamp send: HTTP 403 insufficient funds");
+      },
+      confirm: async () => false,
+    };
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const err = await startPhoneVerification(ctx, broken, actor, "08031112222").catch((e) => e);
+    quiet.mockRestore();
+    expect(err).toBeInstanceOf(AppError);
+    expect((err as AppError).code).toBe("unavailable");
+    expect((err as AppError).message).not.toMatch(/funds|Sendchamp/);
+    const rows = await ctx.db.execute(sql`select 1 from phone_verifications where account_id = ${actor.accountId}`);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("with no provider switched on (production without Sendchamp), it says so", async () => {
+    const actor = await unverifiedMaker();
+    const err = await startPhoneVerification(ctx, null, actor, "08031112222").catch((e) => e);
+    expect((err as AppError).code).toBe("unavailable");
+  });
+
+  it("needs a signed-in account", async () => {
+    const err = await startPhoneVerification(ctx, verifier, null, "08031112222").catch((e) => e);
+    expect((err as AppError).code).toBe("unauthenticated");
+  });
+});
+
+describe("Sendchamp adapter", () => {
+  type Call = { url: string; init: RequestInit };
+  function fakeFetch(responses: { status: number; body: unknown }[]) {
+    const calls: Call[] = [];
+    const f = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      const r = responses.shift()!;
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: { "Content-Type": "application/json" } });
+    }) as unknown as typeof fetch;
+    return { f, calls };
+  }
+
+  it("sends in Sendchamp's format and returns its reference", async () => {
+    const { f, calls } = fakeFetch([{ status: 200, body: { status: "success", data: { reference: "MN-OTP-123", status: "sent" } } }]);
+    const v = sendchampPhoneVerifier({ apiKey: "key_123", sender: "Fashionista", fetch: f });
+    const r = await v.send({ phone: "+2348031112222", firstName: "Amaka", minutes: 10, length: 6 });
+    expect(r.reference).toBe("MN-OTP-123");
+    expect(calls[0].url).toBe("https://api.sendchamp.com/api/v1/verification/create");
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer key_123");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      channel: "sms",
+      sender: "Fashionista",
+      token_type: "numeric",
+      token_length: 6,
+      expiration_time: 10,
+      customer_mobile_number: "2348031112222",
+      meta_data: { first_name: "Amaka" },
+    });
+  });
+
+  it("confirm: success is true, a 400 (wrong or expired code) is false, anything else throws", async () => {
+    const { f, calls } = fakeFetch([
+      { status: 200, body: { status: "success", message: "Confirm verification" } },
+      { status: 400, body: { status: "failed", message: "invalid token" } },
+      { status: 401, body: { status: "error", message: "Token is invalid" } },
+    ]);
+    const v = sendchampPhoneVerifier({ apiKey: "key_123", fetch: f });
+    expect(await v.confirm("MN-OTP-123", "123456")).toBe(true);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ verification_reference: "MN-OTP-123", verification_code: "123456" });
+    expect(await v.confirm("MN-OTP-123", "000000")).toBe(false);
+    await expect(v.confirm("MN-OTP-123", "123456")).rejects.toBeInstanceOf(SmsProviderError);
+  });
+
+  it("a failed send (e.g. no balance) throws instead of pretending", async () => {
+    const { f } = fakeFetch([{ status: 403, body: { code: 403, error: "insufficient funds", status: "error" } }]);
+    const v = sendchampPhoneVerifier({ apiKey: "key_123", fetch: f });
+    await expect(v.send({ phone: "+2348031112222", firstName: "Amaka", minutes: 10, length: 6 })).rejects.toThrow(/insufficient funds/);
+  });
+});

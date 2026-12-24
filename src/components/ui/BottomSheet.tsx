@@ -19,12 +19,19 @@ export function BottomSheet({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // A close we start ourselves (open → false) still fires the dialog's "close" event a moment
+  // later. Ignore it: when one sheet hands over to another (Options → Report), calling onClose
+  // there would shut the new sheet too.
+  const closingOurselves = useRef(false);
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
-    if (!open && d.open) d.close();
+    if (!open && d.open) {
+      closingOurselves.current = true;
+      d.close();
+    }
   }, [open]);
 
   // Next keeps hidden routes mounted (<Activity>): close the modal when the page is hidden,
@@ -37,7 +44,10 @@ export function BottomSheet({
   return (
     <dialog
       ref={ref}
-      onClose={onClose}
+      onClose={() => {
+        if (closingOurselves.current) closingOurselves.current = false;
+        else onClose(); // closed by the browser (e.g. a forced Esc), so sync our state
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

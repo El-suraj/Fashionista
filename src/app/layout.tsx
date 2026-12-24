@@ -7,7 +7,7 @@ import "./globals.css";
 
 // Bodoni Moda: the classic fashion-magazine Didone, for names, prices and headlines.
 // Instrument Sans: a crisp, slightly narrow sans for everything you tap and read.
-const bodoni = Bodoni_Moda({ subsets: ["latin"], style: ["normal", "italic"], axes: ["opsz"], variable: "--font-bodoni", display: "swap" });
+const bodoni = Bodoni_Moda({ subsets: ["latin"], style: ["normal", "italic"], variable: "--font-bodoni", display: "swap" });
 const instrument = Instrument_Sans({ subsets: ["latin"], variable: "--font-instrument", display: "swap" });
 
 export const metadata: Metadata = {

@@ -23,7 +23,8 @@ export function appCtx(): Ctx {
     storage: appStorage(),
     siteUrl: e.NEXT_PUBLIC_SITE_URL,
     guestSecret: e.GUEST_TOKEN_SECRET,
-    // expire: 0 → the next feed read is fresh; moderated posts never linger.
-    publicChanged: () => revalidateTag(FEED_TAG, { expire: 0 }),
+    // "now" → expire: 0, the next feed read is fresh; moderated posts never linger.
+    // "soon" → stale-while-revalidate: readers get the cached feed while it refreshes.
+    publicChanged: (urgency = "now") => revalidateTag(FEED_TAG, urgency === "soon" ? "max" : { expire: 0 }),
   };
 }

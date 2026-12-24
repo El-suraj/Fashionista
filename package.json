@@ -15,8 +15,15 @@
     "db:seed": "tsx scripts/seed.ts",
     "db:reseed": "tsx scripts/seed.ts --reset",
     "db:seed-logins": "tsx scripts/seed-logins.ts",
+    "db:seed-photos": "tsx scripts/seed-photos.ts",
     "test": "vitest run",
-    "test:e2e": "playwright test --trace off"
+    "e2e:prepare": "tsx e2e/prepare.ts",
+    "test:e2e": "tsx e2e/prepare.ts && playwright test --trace off",
+    "test:responsive": "tsx e2e/prepare.ts && playwright test responsive --trace off",
+    "perf:seed": "tsx perf/seed.ts",
+    "perf:build": "tsx perf/with-env.ts next build",
+    "perf:speed": "tsx perf/speed.ts",
+    "perf:load": "tsx perf/load.ts"
   },
   "packageManager": "pnpm@12.4.1",
   "dependencies": {

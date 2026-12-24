@@ -10,6 +10,7 @@ import { ScissorsProgress } from "@/components/brand/ScissorsProgress";
 import { TapeSpinner } from "@/components/brand/TapeLoader";
 import { Column } from "@/components/layout/Column";
 import { CATEGORY_STYLE } from "@/components/post/CategoryChips";
+import { DesignCredit } from "@/components/studio/DesignCredit";
 import { ChipPicker, ChoiceCards, Field, FormError, inputClass, PrimaryButton, QuietButton, TextField } from "@/components/studio/fields";
 import { StudioGate, StudioLoading } from "@/components/studio/StudioGate";
 import { CameraIcon, ChevronLeftIcon, CloseIcon } from "@/components/ui/icons";
@@ -61,6 +62,7 @@ type Form = {
   priceCovers: OwnerListing["priceCovers"];
   city: string;
   tags: OwnerListing["tags"];
+  designId: string | null;
 };
 
 const toForm = (l: OwnerListing): Form => ({
@@ -72,6 +74,7 @@ const toForm = (l: OwnerListing): Form => ({
   priceCovers: l.priceCovers,
   city: l.city ?? "",
   tags: l.tags,
+  designId: l.designId,
 });
 
 function toPayload(f: Form) {
@@ -85,6 +88,7 @@ function toPayload(f: Form) {
     priceCovers: f.priceCovers,
     city: f.city.trim() || null,
     tags: f.tags,
+    designId: f.designId,
   };
 }
 
@@ -191,7 +195,9 @@ function Editor({ initial, me }: { initial: OwnerListing; me: Me }) {
         </p>
       )}
 
-      <div className="grid gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:px-6">
+      {/* grid-cols-1 = minmax(0, 1fr): without it the phone column grows to its widest content
+          (two photo tiles with their inputs) and the page scrolls sideways on 320-360px screens. */}
+      <div className="grid grid-cols-1 gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:px-6">
         <section aria-labelledby="photos-h" className="rounded-2xl bg-raised p-5 ring-1 ring-line lg:self-start">
           <Photos listingId={listing.id} initial={initial.media} locked={locked} error={fields.photos} />
         </section>
@@ -275,6 +281,13 @@ function Editor({ initial, me }: { initial: OwnerListing; me: Me }) {
               ]}
               value={form.tags}
               onChange={(v) => set("tags", v)}
+            />
+            <DesignCredit
+              value={form.designId}
+              onChange={(v) => set("designId", v)}
+              ownHandle={me.profile?.handle ?? null}
+              disabled={locked}
+              error={fields.designId}
             />
           </fieldset>
         </section>

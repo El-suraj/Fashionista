@@ -8,6 +8,7 @@ export type ErrorCode =
   | "precondition_failed"
   | "precondition_required"
   | "rate_limited"
+  | "unavailable"
   | "internal";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -20,6 +21,7 @@ const STATUS: Record<ErrorCode, number> = {
   precondition_failed: 412,
   precondition_required: 428,
   rate_limited: 429,
+  unavailable: 503,
   internal: 500,
 };
 

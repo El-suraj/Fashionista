@@ -169,7 +169,7 @@ export async function updateAsset(ctx: Ctx, actor: Actor | null, assetId: string
     })
     .where(eq(mediaAssets.id, a.id))
     .returning();
-  if (a.listingId) ctx.publicChanged();
+  if (a.listingId) ctx.publicChanged("soon");
   return { assetId: row.id, altText: row.altText, sortOrder: row.sortOrder };
 }
 
