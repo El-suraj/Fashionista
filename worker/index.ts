@@ -1,4 +1,5 @@
-// Fashionista image worker — a separate process from the web app.
+// Optional standalone photo worker. By default the web app processes photos itself
+// (src/server/photo-jobs.ts); run this instead with PHOTO_WORKER=external on the app.
 // Scale it by running more copies: jobs are claimed with FOR UPDATE SKIP LOCKED.
 //   pnpm worker
 import { scriptCtx } from "@/server/script-context";

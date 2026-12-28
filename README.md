@@ -15,7 +15,7 @@ Fashionista brings the fashion ecosystem into one place. Designers, tailors, emb
 - Next.js 16 (App Router, Cache Components), React 19, Tailwind CSS 4
 - Supabase: Postgres, Auth and Storage
 - Drizzle ORM on postgres.js
-- A separate image worker (`worker/index.ts`) that resizes uploads to WebP with sharp
+- Photo processing (resizing uploads to WebP with sharp) through a job queue, run inside the web app; a separate worker (`worker/index.ts`) is optional
 - Phone verification: a free WhatsApp check confirmed by staff, or Sendchamp text codes; console mode in development
 - Vitest for unit tests, Playwright for browser tests
 
@@ -26,7 +26,7 @@ src/app/              pages, and the API under /api/v1
 src/components/       UI
 src/server/modules/   business logic: catalog, media, engagement, moderation, makers, phone, jobs
 src/server/db/        schema and database client
-worker/               image worker
+worker/               optional standalone photo worker
 db/migrations/        SQL migrations, applied in order
 scripts/              migrate, seed, storage setup
 tests/                Vitest suite (runs against a test database)
@@ -43,13 +43,9 @@ Requires Node.js 20.9 or later and pnpm.
 3. Create the storage buckets: `pnpm storage:setup`
 4. Apply migrations: `pnpm db:migrate`
 5. Optional demo data: `pnpm db:seed`, then `pnpm db:seed-photos` for demo photos (credits in `scripts/seed/CREDITS.md`)
-6. Run the app and the image worker in two terminals:
-   ```
-   pnpm dev
-   pnpm worker
-   ```
+6. Run the app: `pnpm dev`
 
-Photos stay "processing" until the worker is running.
+Photos are processed by the app itself, right after each upload. To test the standalone worker instead, set `PHOTO_WORKER=external` and run `pnpm worker` in a second terminal.
 
 In development, phone codes are printed in the server log (`SMS_PROVIDER=console`). Console mode is refused in production unless `ALLOW_CONSOLE_SMS=1`. There are two real options:
 
@@ -61,7 +57,7 @@ In development, phone codes are printed in the server log (`SMS_PROVIDER=console
 | Command | What it does |
 |---|---|
 | `pnpm dev` / `build` / `start` | Next.js |
-| `pnpm worker` | Image worker |
+| `pnpm worker` | Standalone photo worker (optional; see `PHOTO_WORKER`) |
 | `pnpm lint`, `pnpm typecheck` | ESLint and TypeScript |
 | `pnpm db:migrate` | Apply new migrations from `db/migrations/` |
 | `pnpm db:seed`, `db:reseed`, `db:seed-logins`, `db:seed-photos` | Demo data |
@@ -109,16 +105,16 @@ Load tests run from a home computer measure that computer's internet link to the
 
 ## Running in production
 
-- **Database connections:** the app uses Supabase's transaction pooler (`DATABASE_URL`, port 6543); the image worker uses it too. Migrations and other scripts use `DATABASE_URL_DIRECT`. `DB_POOL_MAX` sets connections per app process (default 10).
+- **Database connections:** the app uses Supabase's transaction pooler (`DATABASE_URL`, port 6543); photo processing uses it too. Migrations and other scripts use `DATABASE_URL_DIRECT`. `DB_POOL_MAX` sets connections per app process (default 10).
 - **Prepared statements:** `DB_PREPARE=1` makes each query one round trip instead of two. It worked through the pooler on the test project; try it on the app project before turning it on there.
 - **Stuck transactions:** migration 0007 makes the database end any session left idle inside a transaction after 30 seconds, so a crashed app process can't keep posts locked.
 - **Feed cache:** the feed is cached briefly. Routine edits refresh it in the background; hiding, removing or unpublishing a post clears it at once.
 - **Rate limits:** per-IP limits read `X-Forwarded-For`. Host the app behind a proxy that sets this header itself, such as Vercel, so it can't be faked.
-- **Image worker:** run it as its own long-lived process. Add workers if the photo queue age (shown by `/api/v1/health`) keeps rising.
+- **Photo processing:** each upload queues a job, and the app processes it right after responding (Next's `after()`). That is best-effort, so the queue makes it reliable: while the studio waits for a photo it checks every few seconds, and each check nudges the queue again; failed attempts are retried with backoff; jobs cut off mid-run are picked up again after 2 minutes; and a daily housekeeping call (`/api/v1/cron/housekeeping`, run by Vercel Cron) clears anything left over. If uploads grow to the point where the photo queue age (shown by `/api/v1/health`) keeps rising, run `pnpm worker` on its own host and set `PHOTO_WORKER=external` on the app.
 
 ## Deploying
 
-The web app runs on Vercel. The image worker is a long-running process, which Vercel can't host, so it runs on a small separate host such as Railway, Render or Fly.io.
+The whole app runs on Vercel, including photo processing. No second host is needed.
 
 ### Before the first deploy
 
@@ -152,16 +148,19 @@ The web app runs on Vercel. The image worker is a long-running process, which Ve
 | `WHATSAPP_VERIFY_NUMBER` | the team's WhatsApp number, e.g. `+2348030000000` (with `whatsapp`) |
 | `SENDCHAMP_API_KEY`, `SENDCHAMP_SENDER`, `SENDCHAMP_CHANNEL` | from the Sendchamp dashboard (with `sendchamp` only) |
 | `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | optional; the contact shown on `/help` (WhatsApp falls back to `WHATSAPP_VERIFY_NUMBER`) |
+| `CRON_SECRET` | a new random value, at least 16 characters; Vercel sends it with the daily housekeeping call |
 | `DB_POOL_MAX` | optional; leave unset at first |
 
 Changing a `NEXT_PUBLIC_` variable only takes effect after a new deploy.
 
-### Image worker
+### Optional: a separate photo worker
 
-- Start command: `pnpm worker`. It needs no build step and no open port.
+Only needed if uploads outgrow processing inside the app.
+
+- The host must run it as a background worker, not a web service: it opens no port, so hosts waiting for one (such as a Render web service) mark the deploy as failed. On Render that means a Background Worker, which is a paid plan.
+- Build command: `pnpm install`. Start command: `pnpm worker`.
 - Environment variables: `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `GUEST_TOKEN_SECRET` (the same values as on Vercel), plus the bucket names if you changed them.
-- Pick a region in or near Frankfurt.
-- Keep one worker running. Without it, new photos stay in "processing" and posts can't be published.
+- Pick a region in or near Frankfurt, and set `PHOTO_WORKER=external` on Vercel.
 
 ### After deploying
 
