@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { HomeIcon, SearchIcon, UserIcon } from "@/components/ui/icons";
+import { HelpIcon, HomeIcon, SearchIcon, UserIcon } from "@/components/ui/icons";
 import { Logo } from "@/components/brand/Logo";
 
 type Active = "home" | "search" | "makers" | null;
@@ -60,13 +60,14 @@ function BottomBar({ active }: { active: Active }) {
 
 /** Desktop: fixed left sidebar with the woven selvedge running down its edge. */
 export function SideNav() {
-  return <SideBar active={activeFor(usePathname())} />;
+  const path = usePathname();
+  return <SideBar active={activeFor(path)} onHelp={path.startsWith("/help")} />;
 }
 export function SideNavFallback() {
-  return <SideBar active={null} />;
+  return <SideBar active={null} onHelp={false} />;
 }
 
-function SideBar({ active }: { active: Active }) {
+function SideBar({ active, onHelp }: { active: Active; onHelp: boolean }) {
   return (
     <nav aria-label="Main" className="fixed inset-y-0 left-0 z-30 hidden w-[244px] flex-col bg-surface pr-1.5 lg:flex">
       <span aria-hidden="true" className="selvedge-v absolute inset-y-0 right-0 w-1.5" />
@@ -90,7 +91,15 @@ function SideBar({ active }: { active: Active }) {
           );
         })}
       </ul>
-      <p className="mt-auto px-6 pb-8 text-xs leading-relaxed text-muted">
+      <Link
+        href="/help"
+        aria-current={onHelp ? "page" : undefined}
+        className={`mx-3 mt-auto flex h-12 items-center gap-4 rounded-xl px-3 text-[15px] hover:bg-canvas ${onHelp ? "font-bold text-primary" : "text-ink"}`}
+      >
+        <HelpIcon size={26} strokeWidth={onHelp ? 2.4 : 1.8} />
+        Help &amp; support
+      </Link>
+      <p className="mt-4 px-6 pb-8 text-xs leading-relaxed text-muted">
         Looks from tailors, designers, embroiderers and pattern makers across Nigeria.
       </p>
     </nav>

@@ -151,6 +151,7 @@ The web app runs on Vercel. The image worker is a long-running process, which Ve
 | `SMS_PROVIDER` | `whatsapp` for the pilot (or `sendchamp`) |
 | `WHATSAPP_VERIFY_NUMBER` | the team's WhatsApp number, e.g. `+2348030000000` (with `whatsapp`) |
 | `SENDCHAMP_API_KEY`, `SENDCHAMP_SENDER`, `SENDCHAMP_CHANNEL` | from the Sendchamp dashboard (with `sendchamp` only) |
+| `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | optional; the contact shown on `/help` (WhatsApp falls back to `WHATSAPP_VERIFY_NUMBER`) |
 | `DB_POOL_MAX` | optional; leave unset at first |
 
 Changing a `NEXT_PUBLIC_` variable only takes effect after a new deploy.

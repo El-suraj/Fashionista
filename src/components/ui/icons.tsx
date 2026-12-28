@@ -45,6 +45,13 @@ export const MoreIcon = ({ size, ...r }: P) => (
     <circle cx="19" cy="12" r="1" fill="currentColor" />
   </svg>
 );
+export const HelpIcon = ({ size, ...r }: P) => (
+  <svg {...base(size, r)}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.7" />
+    <path d="M12 17h.01" strokeWidth={2.6} />
+  </svg>
+);
 export const HomeIcon = ({ size, filled, ...r }: P & { filled?: boolean }) => (
   <svg {...base(size, r)} fill={filled ? "currentColor" : "none"}>
     <path d="M3.5 10.5 12 3.5l8.5 7V20a.5.5 0 0 1-.5.5h-5v-6h-6v6H4a.5.5 0 0 1-.5-.5v-9.5Z" />

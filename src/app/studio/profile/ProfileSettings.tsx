@@ -85,6 +85,12 @@ export function ProfileSettings() {
               >
                 Sign out
               </QuietButton>
+              <p className="mt-5 text-sm text-ink-2">
+                Questions about posting, prices or verification?{" "}
+                <Link href="/help#makers" className="font-semibold text-gold-ink hover:underline">
+                  Read Help &amp; support
+                </Link>
+              </p>
             </Panel>
           </div>
         </Column>

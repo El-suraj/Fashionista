@@ -34,6 +34,7 @@ const SCREENS: Screen[] = [
   { name: "Post", path: (p) => `/l/${p.slug}`, role: "guest" },
   { name: "Maker page", path: () => `/m/${AMAKA.handle}`, role: "guest" },
   { name: "Sign in", path: () => "/signin", role: "guest" },
+  { name: "Help", path: () => "/help", role: "guest" },
   { name: "Not found", path: () => "/l/nothinghere123", role: "guest" },
   { name: "Studio", path: () => "/studio", role: "maker" },
   { name: "Post editor", path: (p) => `/studio/posts/${p.id}`, role: "maker" },

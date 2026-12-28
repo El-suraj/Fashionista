@@ -9,16 +9,21 @@ import { EmptyState, FeedList } from "@/components/feed/FeedList";
 import { FeedSkeleton } from "@/components/feed/Skeletons";
 import { HomeRail } from "@/components/feed/HomeRail";
 import { MakersRow } from "@/components/feed/MakersRow";
-import { SearchIcon } from "@/components/ui/icons";
+import { HelpIcon, SearchIcon } from "@/components/ui/icons";
 
 export default function HomePage({ searchParams }: PageProps<"/">) {
   return (
     <>
       <HomeHeader
         right={
-          <Link href="/search" aria-label="Search" className="grid size-11 place-items-center rounded-full hover:bg-canvas">
-            <SearchIcon />
-          </Link>
+          <div className="flex items-center">
+            <Link href="/help" aria-label="Help and support" className="grid size-11 place-items-center rounded-full hover:bg-canvas">
+              <HelpIcon />
+            </Link>
+            <Link href="/search" aria-label="Search" className="grid size-11 place-items-center rounded-full hover:bg-canvas">
+              <SearchIcon />
+            </Link>
+          </div>
         }
       />
       {/* Static shell: filter bar + tape loader; makers and posts stream in. */}
