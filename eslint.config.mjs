@@ -17,6 +17,7 @@ const eslintConfig = defineConfig([
     // Scratch scripts (gitignored).
     "tests/.tmp/**",
     "dist/**",
+    "mobile/**", // the Android app has its own lint (npx expo lint in mobile/)
   ]),
 ]);
 

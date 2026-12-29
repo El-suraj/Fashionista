@@ -29,6 +29,7 @@ src/server/modules/   business logic: catalog, media, engagement, moderation, ma
 src/server/db/        schema and database client
 worker/               optional standalone photo worker; the video compressor (video.ts)
 deploy/               systemd service for the video compressor
+mobile/               the Android app (Expo): the live site in a full-screen app; see mobile/README.md
 db/migrations/        SQL migrations, applied in order
 scripts/              migrate, seed, storage setup
 tests/                Vitest suite (runs against a test database)

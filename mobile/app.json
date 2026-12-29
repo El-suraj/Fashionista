@@ -1,0 +1,57 @@
+{
+  "expo": {
+    "name": "Fashionista",
+    "slug": "fashionista",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#010d1a",
+    "android": {
+      "package": "ng.fashionista.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#1d2b6b",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#010d1a",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "buildArchs": [
+              "armeabi-v7a",
+              "arm64-v8a"
+            ]
+          }
+        }
+      ]
+    ],
+    "extra": {
+      "siteUrl": "https://fashionista-kohl.vercel.app",
+      "eas": {
+        "projectId": "bf8ce6bd-6856-42ef-b2ce-8e53b85b84a6"
+      }
+    },
+    "owner": "elsuraj"
+  }
+}
