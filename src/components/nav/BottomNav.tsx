@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import type { ComponentProps } from "react";
 import { HelpIcon, HomeIcon, SearchIcon, UserIcon } from "@/components/ui/icons";
 import { Logo } from "@/components/brand/Logo";
+import { HomeLink } from "./HomeLink";
 
 type Active = "home" | "search" | "makers" | null;
 
@@ -26,6 +28,11 @@ function ItemIcon({ id, on, size }: { id: (typeof ITEMS)[number]["id"]; on: bool
   return <UserIcon strokeWidth={on ? 2.4 : 1.8} size={size} />;
 }
 
+/** Home refreshes the feed when you're already on it; the others are plain links. */
+function NavLink({ id, href, ...props }: { id: (typeof ITEMS)[number]["id"]; href: string } & Omit<ComponentProps<typeof Link>, "href">) {
+  return id === "home" ? <HomeLink {...props} /> : <Link href={href} {...props} />;
+}
+
 /** Phone: Instagram-style bottom bar. Reads the pathname, so it renders inside <Suspense>. */
 export function BottomNav() {
   return <BottomBar active={activeFor(usePathname())} />;
@@ -42,14 +49,15 @@ function BottomBar({ active }: { active: Active }) {
           const on = active === item.id;
           return (
             <li key={item.id} className="flex-1">
-              <Link
+              <NavLink
+                id={item.id}
                 href={item.href}
                 aria-current={on ? "page" : undefined}
                 className={`flex h-full flex-col items-center justify-center gap-0.5 text-[11px] ${on ? "font-semibold text-primary" : "text-ink-2"}`}
               >
                 <ItemIcon id={item.id} on={on} />
                 <span>{item.label}</span>
-              </Link>
+              </NavLink>
             </li>
           );
         })}
@@ -71,22 +79,23 @@ function SideBar({ active, onHelp }: { active: Active; onHelp: boolean }) {
   return (
     <nav aria-label="Main" className="fixed inset-y-0 left-0 z-30 hidden w-[244px] flex-col bg-surface pr-1.5 lg:flex">
       <span aria-hidden="true" className="selvedge-v absolute inset-y-0 right-0 w-1.5" />
-      <Link href="/" className="mx-3 mt-8 mb-8 rounded-lg px-3 py-2" aria-label="Fashionista home">
+      <HomeLink className="mx-3 mt-8 mb-8 rounded-lg px-3 py-2" aria-label="Fashionista home">
         <Logo />
-      </Link>
+      </HomeLink>
       <ul className="space-y-1 px-3">
         {ITEMS.map((item) => {
           const on = active === item.id;
           return (
             <li key={item.id}>
-              <Link
+              <NavLink
+                id={item.id}
                 href={item.href}
                 aria-current={on ? "page" : undefined}
                 className={`flex h-12 items-center gap-4 rounded-xl px-3 text-[15px] hover:bg-canvas ${on ? "font-bold text-primary" : "text-ink"}`}
               >
                 <ItemIcon id={item.id} on={on} size={26} />
                 {item.label}
-              </Link>
+              </NavLink>
             </li>
           );
         })}

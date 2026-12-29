@@ -3,6 +3,11 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { spacedPhone } from "@/lib/format";
 import { ChevronLeftIcon, WhatsAppIcon } from "@/components/ui/icons";
+import { OutsideApp } from "@/components/ui/OutsideApp";
+
+/** The Android app's download (an APK built on Expo). ANDROID_APP_URL points it at a newer build. */
+const ANDROID_APP_URL =
+  process.env.ANDROID_APP_URL || "https://expo.dev/artifacts/eas/q_ERYDuo9zsCYZa_ipINxzmDz7BV5VE5vgG3dmz0kCw.apk";
 
 export const metadata: Metadata = {
   title: "Help & support",
@@ -51,6 +56,7 @@ const SECTIONS = [
   { id: "trust", label: "Safety" },
   { id: "makers", label: "For makers" },
   { id: "questions", label: "Questions" },
+  { id: "android", label: "Android app", outsideApp: true },
   { id: "contact", label: "Contact" },
 ];
 
@@ -150,13 +156,16 @@ export default function HelpPage() {
 
         <nav aria-label="On this page">
           <ul className="flex flex-wrap gap-2">
-            {SECTIONS.map((s) => (
-              <li key={s.id}>
-                <a href={`#${s.id}`} className="inline-flex h-10 items-center rounded-full px-4 text-sm font-semibold text-ink-2 ring-1 ring-line hover:bg-raised hover:text-ink">
-                  {s.label}
-                </a>
-              </li>
-            ))}
+            {SECTIONS.map((s) => {
+              const chip = (
+                <li key={s.id}>
+                  <a href={`#${s.id}`} className="inline-flex h-10 items-center rounded-full px-4 text-sm font-semibold text-ink-2 ring-1 ring-line hover:bg-raised hover:text-ink">
+                    {s.label}
+                  </a>
+                </li>
+              );
+              return "outsideApp" in s ? <OutsideApp key={s.id}>{chip}</OutsideApp> : chip;
+            })}
           </ul>
         </nav>
 
@@ -296,6 +305,32 @@ export default function HelpPage() {
             ))}
           </div>
         </Section>
+
+        <OutsideApp>
+          <Section id="android" title="Get the Android app">
+            <p className="text-[15px] text-ink-2">
+              The Fashionista app for Android phones opens the same feed full screen, with your phone&rsquo;s Back button and sharing. It&rsquo;s
+              free and about 33 MB. It isn&rsquo;t on Google Play yet, so you download it here and your phone asks before installing it.
+            </p>
+            <div className="mt-5">
+              <Steps
+                items={[
+                  <>On your Android phone, tap <strong>Download the app</strong> below.</>,
+                  <>Open the downloaded file. If your phone asks, allow your browser to install apps, then tap <strong>Install</strong>.</>,
+                  <>Open <strong>Fashionista</strong> from your home screen.</>,
+                ]}
+              />
+            </div>
+            <a
+              href={ANDROID_APP_URL}
+              rel="noopener"
+              className="mt-5 inline-flex h-12 items-center rounded-xl bg-primary px-5 font-semibold text-on-primary hover:bg-primary-2"
+            >
+              Download the app
+            </a>
+            <p className="mt-3 text-sm text-muted">For Android phones only. On an iPhone, keep using this website.</p>
+          </Section>
+        </OutsideApp>
 
         <Section id="contact" title="Contact the team">
           <p className="text-[15px] text-ink-2">

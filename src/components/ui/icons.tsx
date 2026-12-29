@@ -113,6 +113,13 @@ export const CameraIcon = ({ size, ...r }: P) => (
     <circle cx="17.3" cy="6.7" r="0.6" fill="currentColor" />
   </svg>
 );
+/** Circular arrow: refresh. */
+export const RefreshIcon = ({ size, ...r }: P) => (
+  <svg {...base(size, r)}>
+    <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+    <path d="M20 4v5h-5" />
+  </svg>
+);
 /** Solid play triangle, slightly right of centre so it looks centred in a circle. */
 export const PlayIcon = ({ size, ...r }: P) => (
   <svg {...base(size, r)} fill="currentColor" stroke="none">

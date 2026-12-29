@@ -1,19 +1,19 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/brand/Logo";
 import { ChevronLeftIcon } from "@/components/ui/icons";
+import { HomeLink } from "./HomeLink";
 
 /** Phone home header: wordmark, an action, and the woven selvedge edge. Desktop uses the sidebar. */
 export function HomeHeader({ right }: { right?: ReactNode }) {
   return (
     <header className="lg:hidden">
       <div className="flex h-14 items-center justify-between px-4">
-        <Link href="/" aria-label="Fashionista home">
+        <HomeLink aria-label="Fashionista home">
           <Logo />
-        </Link>
+        </HomeLink>
         {right}
       </div>
       <div aria-hidden="true" className="selvedge h-1" />

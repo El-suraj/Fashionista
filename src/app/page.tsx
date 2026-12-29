@@ -9,6 +9,7 @@ import { EmptyState, FeedList } from "@/components/feed/FeedList";
 import { FeedSkeleton } from "@/components/feed/Skeletons";
 import { HomeRail } from "@/components/feed/HomeRail";
 import { MakersRow } from "@/components/feed/MakersRow";
+import { PullToRefresh } from "@/components/feed/PullToRefresh";
 import { HelpIcon, SearchIcon } from "@/components/ui/icons";
 
 export default function HomePage({ searchParams }: PageProps<"/">) {
@@ -26,6 +27,7 @@ export default function HomePage({ searchParams }: PageProps<"/">) {
           </div>
         }
       />
+      <PullToRefresh />
       {/* Static shell: filter bar + tape loader; makers and posts stream in. */}
       <Suspense
         fallback={
@@ -71,6 +73,7 @@ async function HomeFeed({ searchParams }: { searchParams: PageProps<"/">["search
         initial={page}
         source={{ kind: "feed", filter }}
         layout="feed"
+        refreshable
         empty={
           filter.city ? (
             <EmptyState

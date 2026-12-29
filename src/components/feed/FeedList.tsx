@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FeedPage, PublicListing, PublicMakerProfile } from "@/lib/types";
 import { api, ApiError } from "@/lib/api";
 import { feedApiQuery, type FeedFilter } from "@/lib/feed-params";
+import { onFeedRefresh } from "@/lib/feed-refresh";
 import { PostCard } from "@/components/post/PostCard";
 import { TapeLoader } from "@/components/brand/TapeLoader";
 import { GridTile } from "./GridTile";
@@ -26,11 +27,14 @@ export function FeedList({
   source,
   layout,
   empty,
+  refreshable = false,
 }: {
   initial: FeedPage;
   source: FeedSource;
   layout: "feed" | "grid";
   empty: React.ReactNode;
+  /** Home feed: reload the first page when the feed is refreshed (Home or logo tap, pull down). */
+  refreshable?: boolean;
 }) {
   const [items, setItems] = useState<PublicListing[]>(initial.items);
   const [cursor, setCursor] = useState(initial.nextCursor);
@@ -38,26 +42,42 @@ export function FeedList({
   const [error, setError] = useState<string | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
+  /** Bumped by a refresh, so a "load more" that was already on its way is thrown away. */
+  const generation = useRef(0);
 
   const loadMore = useCallback(async () => {
     if (!cursor || busy.current) return;
     busy.current = true;
     setLoading(true);
     setError(null);
+    const gen = generation.current;
     try {
       const page = await fetchPage(source, cursor);
+      if (gen !== generation.current) return;
       setItems((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         return [...prev, ...page.items.filter((p) => !seen.has(p.id))];
       });
       setCursor(page.nextCursor);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't load more posts.");
+      if (gen === generation.current) setError(e instanceof ApiError ? e.message : "Couldn't load more posts.");
     } finally {
       busy.current = false;
       setLoading(false);
     }
   }, [cursor, source]);
+
+  useEffect(() => {
+    if (!refreshable || source.kind !== "feed") return;
+    const filter = source.filter;
+    return onFeedRefresh(async () => {
+      const page = await api<FeedPage>(`/feed?${feedApiQuery(filter, null)}`);
+      generation.current++;
+      setItems(page.items);
+      setCursor(page.nextCursor);
+      setError(null);
+    });
+  }, [refreshable, source]);
 
   useEffect(() => {
     const el = sentinel.current;
