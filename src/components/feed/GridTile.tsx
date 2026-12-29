@@ -1,8 +1,9 @@
 import Link from "next/link";
 import type { PublicListing } from "@/lib/types";
 import { bestSrc, formatPriceAmount, srcSet } from "@/lib/format";
+import { PlayIcon } from "@/components/ui/icons";
 
-/** Explore / profile tile: photo, multi-photo mark, price at a glance. */
+/** Explore / profile tile: photo, video or multi-photo mark, price at a glance. */
 export function GridTile({ listing, priority = false }: { listing: PublicListing; priority?: boolean }) {
   const img = listing.images[0];
   const title = listing.heading ?? `Look by ${listing.maker.displayName}`;
@@ -23,7 +24,9 @@ export function GridTile({ listing, priority = false }: { listing: PublicListing
           className="size-full object-cover transition-opacity group-hover:opacity-90"
         />
       )}
-      {listing.images.length > 1 && (
+      {listing.video ? (
+        <PlayIcon size={20} className="absolute top-1.5 right-1.5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]" />
+      ) : listing.images.length > 1 && (
         <svg aria-hidden="true" viewBox="0 0 24 24" className="absolute top-1.5 right-1.5 size-5 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.7)]" fill="currentColor">
           <path d="M8 3h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-4 4v12a2 2 0 0 0 2 2h12v-2H6V7H4Z" />
         </svg>

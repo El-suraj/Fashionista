@@ -6,8 +6,8 @@ Fashionista brings the fashion ecosystem into one place. Designers, tailors, emb
 
 ## What's in V1
 
-- **Shoppers (no account):** a photo feed with category and city filters, search, post pages, maker pages, likes, suggestions, reports, and Enquire by WhatsApp, phone or Instagram.
-- **Makers:** email and password sign-in; phone verification (Tier 1) before a post can go live; a studio to create posts, upload photos, set prices, credit another maker's design, and edit or take posts offline.
+- **Shoppers (no account):** a photo and video feed with category and city filters, search, post pages, maker pages, likes, suggestions, reports, and Enquire by WhatsApp, phone or Instagram.
+- **Makers:** email and password sign-in; phone verification (Tier 1) before a post can go live; a studio to create posts, upload photos and one short video per post, set prices, credit another maker's design, and edit or take posts offline.
 - **Fashionista team:** a review desk for posts hidden by reports (five reports hide a post) and for reported suggestions. Restoring or removing a post notifies its maker.
 
 ## Stack
@@ -16,6 +16,7 @@ Fashionista brings the fashion ecosystem into one place. Designers, tailors, emb
 - Supabase: Postgres, Auth and Storage
 - Drizzle ORM on postgres.js
 - Photo processing (resizing uploads to WebP with sharp) through a job queue, run inside the web app; a separate worker (`worker/index.ts`) is optional
+- Video (one per post, up to a minute): uploaded straight to Cloudflare R2, compressed to 720p H.264 MP4 by ffmpeg on our own small server (`worker/video.ts`), served from R2
 - Phone verification: a free WhatsApp check confirmed by staff, or Sendchamp text codes; console mode in development
 - Vitest for unit tests, Playwright for browser tests
 
@@ -26,7 +27,8 @@ src/app/              pages, and the API under /api/v1
 src/components/       UI
 src/server/modules/   business logic: catalog, media, engagement, moderation, makers, phone, jobs
 src/server/db/        schema and database client
-worker/               optional standalone photo worker
+worker/               optional standalone photo worker; the video compressor (video.ts)
+deploy/               systemd service for the video compressor
 db/migrations/        SQL migrations, applied in order
 scripts/              migrate, seed, storage setup
 tests/                Vitest suite (runs against a test database)
@@ -45,7 +47,7 @@ Requires Node.js 20.9 or later and pnpm.
 5. Optional demo data: `pnpm db:seed`, then `pnpm db:seed-photos` for demo photos (credits in `scripts/seed/CREDITS.md`)
 6. Run the app: `pnpm dev`
 
-Photos are processed by the app itself, right after each upload. To test the standalone worker instead, set `PHOTO_WORKER=external` and run `pnpm worker` in a second terminal.
+Photos are processed by the app itself, right after each upload. Videos need R2 (the `R2_*` settings) and the compressor: with ffmpeg installed, run `pnpm video-worker` in a second terminal. Without the `R2_*` settings, video uploads are switched off. To test the standalone worker instead, set `PHOTO_WORKER=external` and run `pnpm worker` in a second terminal.
 
 In development, phone codes are printed in the server log (`SMS_PROVIDER=console`). Console mode is refused in production unless `ALLOW_CONSOLE_SMS=1`. There are two real options:
 
@@ -58,6 +60,8 @@ In development, phone codes are printed in the server log (`SMS_PROVIDER=console
 |---|---|
 | `pnpm dev` / `build` / `start` | Next.js |
 | `pnpm worker` | Standalone photo worker (optional; see `PHOTO_WORKER`) |
+| `pnpm video-worker` | Video compressor (needs ffmpeg and the `R2_*` settings) |
+| `pnpm video-worker:build` | Bundle the compressor into `dist/video-worker.mjs`, the one file the server runs |
 | `pnpm lint`, `pnpm typecheck` | ESLint and TypeScript |
 | `pnpm db:migrate` | Apply new migrations from `db/migrations/` |
 | `pnpm db:seed`, `db:reseed`, `db:seed-logins`, `db:seed-photos` | Demo data |
@@ -112,13 +116,15 @@ Load tests run from a home computer measure that computer's internet link to the
 - **Rate limits:** per-IP limits read `X-Forwarded-For`. Host the app behind a proxy that sets this header itself, such as Vercel, so it can't be faked.
 - **Photo processing:** each upload queues a job, and the app processes it right after responding (Next's `after()`). That is best-effort, so the queue makes it reliable: while the studio waits for a photo it checks every few seconds, and each check nudges the queue again; failed attempts are retried with backoff; jobs cut off mid-run are picked up again after 2 minutes; and a daily housekeeping call (`/api/v1/cron/housekeeping`, run by Vercel Cron) clears anything left over. If uploads grow to the point where the photo queue age (shown by `/api/v1/health`) keeps rising, run `pnpm worker` on its own host and set `PHOTO_WORKER=external` on the app.
 
+- **Video:** the browser uploads the original straight to R2 with a signed link that only accepts the declared type and size (up to 200 MB). The compressor on our server takes `media.video` jobs from the same queue (one at a time), checks the length (up to 60 seconds), makes a 720p H.264 MP4 with no metadata (phones store the recording location there) plus a WebP poster, uploads both and deletes the original. A 60-second video takes a few minutes on a small server. While working it updates the job every 20 seconds so the stuck-job sweep leaves it alone. The feed shows the poster and loads the video only when tapped.
+
 ## Deploying
 
-The whole app runs on Vercel, including photo processing. No second host is needed.
+The app runs on Vercel, including photo processing. Video needs two more things: a Cloudflare R2 bucket, and the compressor on a small Linux server of ours.
 
 ### Before the first deploy
 
-1. **Database:** run `pnpm db:migrate` against the app project, so every migration up to 0007 is applied.
+1. **Database:** run `pnpm db:migrate` against the app project, so every migration up to 0008 is applied.
 2. **Storage:** run `pnpm storage:setup` once against the app project to create the two photo buckets.
 3. **Supabase Auth** (Authentication → URL configuration):
    - Set Site URL to the live address, for example `https://fashionista.vercel.app`.
@@ -149,6 +155,7 @@ The whole app runs on Vercel, including photo processing. No second host is need
 | `SENDCHAMP_API_KEY`, `SENDCHAMP_SENDER`, `SENDCHAMP_CHANNEL` | from the Sendchamp dashboard (with `sendchamp` only) |
 | `SUPPORT_WHATSAPP`, `SUPPORT_EMAIL` | optional; the contact shown on `/help` (WhatsApp falls back to `WHATSAPP_VERIFY_NUMBER`) |
 | `CRON_SECRET` | a new random value, at least 16 characters; Vercel sends it with the daily housekeeping call |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` | Cloudflare R2, for video (leave unset to switch video off) |
 | `DB_POOL_MAX` | optional; leave unset at first |
 
 Changing a `NEXT_PUBLIC_` variable only takes effect after a new deploy.
@@ -161,6 +168,27 @@ Only needed if uploads outgrow processing inside the app.
 - Build command: `pnpm install`. Start command: `pnpm worker`.
 - Environment variables: `DATABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `GUEST_TOKEN_SECRET` (the same values as on Vercel), plus the bucket names if you changed them.
 - Pick a region in or near Frankfurt, and set `PHOTO_WORKER=external` on Vercel.
+
+### Video: Cloudflare R2
+
+1. Create a bucket (e.g. `fashionista-media`) and an API token with **Object Read & Write** on that bucket only.
+2. **CORS** (bucket → Settings → CORS policy), so browsers can upload:
+   ```json
+   [{ "AllowedOrigins": ["https://<live address>", "http://localhost:3000"],
+      "AllowedMethods": ["PUT", "GET", "HEAD"], "AllowedHeaders": ["content-type"],
+      "ExposeHeaders": ["etag"], "MaxAgeSeconds": 3600 }]
+   ```
+3. **Lifecycle rule** (bucket → Settings → Object lifecycle rules): delete objects with prefix `incoming/` after 1 day. That's where originals wait for the compressor; it deletes them itself, the rule catches uploads nobody finished.
+4. **Public address:** for testing, turn on the bucket's r2.dev address. For real traffic connect your own domain (bucket → Settings → Custom domains); Cloudflare rate-limits r2.dev. Put the address in `R2_PUBLIC_URL`.
+
+### Video: the compressor
+
+Any small Linux server with ffmpeg and Node.js 22 works (ours: AWS t3.micro, Ubuntu 24.04, 2 GB swap). It only makes outgoing connections, so it needs no open port.
+
+1. Build the single file: `pnpm video-worker:build`, then copy `dist/video-worker.mjs` to `/opt/fashionista/` on the server.
+2. Settings in `/etc/fashionista/video.env` (owner `root`, group `fashionista`, mode `640`): `DATABASE_URL` (the same transaction pooler address as Vercel) and the five `R2_*` values.
+3. Install the service: copy `deploy/fashionista-video.service` to `/etc/systemd/system/`, then `systemctl daemon-reload && systemctl enable --now fashionista-video`. It runs as the unprivileged `fashionista` user inside `fashionista.slice`, which caps its CPU and memory.
+4. Logs: `journalctl -u fashionista-video -f`. To update, copy the new file and `systemctl restart fashionista-video` (it finishes the current video first).
 
 ### After deploying
 

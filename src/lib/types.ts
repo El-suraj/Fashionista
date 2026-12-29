@@ -23,6 +23,20 @@ export interface PublicImage {
   src: Record<string, string>;
 }
 
+/** A post's video (at most one). Shown as a carousel slide, loaded only when tapped. */
+export interface PublicVideo {
+  id: string;
+  /** 720p H.264 MP4. */
+  src: string;
+  /** WebP still from the start of the video. */
+  poster: string;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number;
+  /** Where it sits among the photos: 0 = before the first photo. */
+  position: number;
+}
+
 export interface PublicPrice {
   kind: PriceKind;
   amountMinor: number | null;
@@ -50,6 +64,7 @@ export interface PublicListing {
   publishedAt: string;
   maker: PublicMakerSummary;
   images: PublicImage[];
+  video: PublicVideo | null;
   design: { title: string; creditName: string; creditHandle: string | null } | null;
 }
 

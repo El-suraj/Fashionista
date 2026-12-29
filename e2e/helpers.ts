@@ -60,7 +60,8 @@ export async function newDraft(page: Page) {
   return page.url().split("/").pop()!;
 }
 
-export const photoInput = (page: Page) => page.locator('input[type="file"]');
+export const photoInput = (page: Page) => page.locator('input[type="file"][accept^="image/"]');
+export const videoInput = (page: Page) => page.locator('input[type="file"][accept^="video/"]');
 export const photoTiles = (page: Page) => page.locator("section[aria-labelledby='photos-h'] ol > li");
 
 /** Waits until the worker has prepared the photo and the editor shows it. */

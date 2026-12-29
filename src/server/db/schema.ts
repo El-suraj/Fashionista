@@ -118,6 +118,8 @@ export const mediaAssets = pgTable("media_assets", {
   byteSize: integer("byte_size").notNull(),
   width: integer("width"),
   height: integer("height"),
+  /** Videos only. */
+  durationMs: integer("duration_ms"),
   variants: jsonb("variants").$type<Record<string, string>>(),
   altText: text("alt_text"),
   sortOrder: integer("sort_order").notNull().default(0),

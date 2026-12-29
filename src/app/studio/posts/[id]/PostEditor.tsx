@@ -3,8 +3,21 @@
 import Link from "next/link";
 import { use, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
-import { bestSrc, PRICE_COVERS_TITLE } from "@/lib/format";
-import { ACCEPT, checkFile, firstError, STATUS_LABEL, uploadImage, waitForAsset, type Me, type OwnerListing, type OwnerMedia } from "@/lib/studio";
+import { bestSrc, clock, PRICE_COVERS_TITLE } from "@/lib/format";
+import {
+  ACCEPT,
+  checkFile,
+  checkVideo,
+  firstError,
+  STATUS_LABEL,
+  uploadImage,
+  uploadVideo,
+  VIDEO_ACCEPT,
+  waitForAsset,
+  type Me,
+  type OwnerListing,
+  type OwnerMedia,
+} from "@/lib/studio";
 import type { PriceCovers } from "@/lib/types";
 import { ScissorsProgress } from "@/components/brand/ScissorsProgress";
 import { TapeSpinner } from "@/components/brand/TapeLoader";
@@ -13,7 +26,7 @@ import { CATEGORY_STYLE } from "@/components/post/CategoryChips";
 import { DesignCredit } from "@/components/studio/DesignCredit";
 import { ChipPicker, ChoiceCards, Field, FormError, inputClass, PrimaryButton, QuietButton, TextField } from "@/components/studio/fields";
 import { StudioGate, StudioLoading } from "@/components/studio/StudioGate";
-import { CameraIcon, ChevronLeftIcon, CloseIcon } from "@/components/ui/icons";
+import { CameraIcon, ChevronLeftIcon, CloseIcon, PlayIcon, VideoIcon } from "@/components/ui/icons";
 import { toast } from "@/components/ui/toast";
 
 const MAX_PHOTOS = 10;
@@ -199,7 +212,7 @@ function Editor({ initial, me }: { initial: OwnerListing; me: Me }) {
           (two photo tiles with their inputs) and the page scrolls sideways on 320-360px screens. */}
       <div className="grid grid-cols-1 gap-6 px-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:px-6">
         <section aria-labelledby="photos-h" className="rounded-2xl bg-raised p-5 ring-1 ring-line lg:self-start">
-          <Photos listingId={listing.id} initial={initial.media} locked={locked} error={fields.photos} />
+          <Photos listingId={listing.id} initial={initial.media} locked={locked} error={fields.photos ?? fields.video} />
         </section>
 
         <section aria-labelledby="details-h" className="space-y-6 rounded-2xl bg-raised p-5 ring-1 ring-line">
@@ -339,31 +352,39 @@ function Editor({ initial, me }: { initial: OwnerListing; me: Me }) {
 }
 
 // ---------------------------------------------------------------------------
-// Photos: upload with real progress, wait for the worker, reorder, alt text, delete.
+// Photos and the video: upload with real progress, wait for processing, reorder, alt text, delete.
 // ---------------------------------------------------------------------------
 
-type Uploading = { key: string; name: string; progress: number; phase: "upload" | "process"; error?: string };
+type Uploading = { key: string; name: string; progress: number; phase: "upload" | "process"; kind: "image" | "video"; error?: string };
 
 function Photos({ listingId, initial, locked, error }: { listingId: string; initial: OwnerMedia[]; locked: boolean; error?: string }) {
   const [media, setMedia] = useState<OwnerMedia[]>(() => [...initial].sort((a, b) => a.sortOrder - b.sortOrder));
   const [queue, setQueue] = useState<Uploading[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  const room = MAX_PHOTOS - media.length - queue.filter((q) => !q.error).length;
+  const videoInput = useRef<HTMLInputElement>(null);
+  const photoCount = media.filter((m) => m.kind === "image").length;
+  const room = MAX_PHOTOS - photoCount - queue.filter((q) => q.kind === "image" && !q.error).length;
+  const firstPhoto = media.findIndex((m) => m.kind === "image");
+  const canAddVideo =
+    !locked &&
+    !media.some((m) => m.kind === "video" && m.state !== "failed") &&
+    !queue.some((q) => q.kind === "video" && !q.error);
 
   async function reload() {
     const l = await api<OwnerListing>(`/me/listings/${listingId}`);
     setMedia([...l.media].sort((a, b) => a.sortOrder - b.sortOrder));
   }
 
-  // Keep checking photos the worker is still preparing.
+  // Keep checking media that's still being prepared: photos take seconds, a video a few minutes.
   const working = media.some((m) => m.state === "pending" || m.state === "processing");
+  const photosWorking = media.some((m) => m.kind === "image" && (m.state === "pending" || m.state === "processing"));
   useEffect(() => {
     if (!working) return;
-    const t = setInterval(() => reload().catch(() => {}), 3000);
+    const t = setInterval(() => reload().catch(() => {}), photosWorking ? 3000 : 8000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload is stable in effect
-  }, [working]);
+  }, [working, photosWorking]);
 
   async function add(files: FileList | null) {
     if (!files?.length) return;
@@ -379,7 +400,7 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
     if (input.current) input.current.value = "";
 
     const items = accepted.map((f) => ({ file: f, key: `${f.name}-${f.size}-${Math.random()}` }));
-    setQueue((q) => [...q, ...items.map(({ file, key }) => ({ key, name: file.name, progress: 0, phase: "upload" as const }))]);
+    setQueue((q) => [...q, ...items.map(({ file, key }) => ({ key, name: file.name, progress: 0, phase: "upload" as const, kind: "image" as const }))]);
     for (const { file, key } of items) {
       const patch = (p: Partial<Uploading>) => setQueue((q) => q.map((u) => (u.key === key ? { ...u, ...p } : u)));
       try {
@@ -394,11 +415,33 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
     }
   }
 
+  async function addVideo(files: FileList | null) {
+    const file = files?.[0];
+    if (videoInput.current) videoInput.current.value = "";
+    if (!file) return;
+    const key = `${file.name}-${file.size}-${Math.random()}`;
+    const patch = (p: Partial<Uploading>) => setQueue((q) => q.map((u) => (u.key === key ? { ...u, ...p } : u)));
+    setNote(null);
+    setQueue((q) => [...q, { key, name: file.name, progress: 0, phase: "upload", kind: "video" }]);
+    const checked = await checkVideo(file);
+    if (checked.problem || !checked.type) {
+      patch({ error: checked.problem ?? "Use an MP4, MOV or WebM video." });
+      return;
+    }
+    try {
+      await uploadVideo(file, listingId, { type: checked.type, duration: checked.duration }, (progress) => patch({ progress }));
+      await reload();
+      setQueue((q) => q.filter((u) => u.key !== key));
+    } catch (e) {
+      patch({ error: firstError(e) });
+    }
+  }
+
   async function remove(m: OwnerMedia) {
     try {
       await api(`/media/${m.id}`, { method: "DELETE" });
       setMedia((list) => list.filter((x) => x.id !== m.id));
-      toast("Photo removed");
+      toast(m.kind === "video" ? "Video removed" : "Photo removed");
     } catch (e) {
       toast(firstError(e));
     }
@@ -433,7 +476,12 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
 
   async function retry(m: OwnerMedia) {
     try {
-      await api(`/media/${m.id}/retry`, { method: "POST", json: {} });
+      const r = await api<{ state: OwnerMedia["state"] }>(`/media/${m.id}/retry`, { method: "POST", json: {} });
+      if (m.kind === "video" && r.state === "pending") {
+        // The original is gone (uploads are kept for a day): the maker has to choose the file again.
+        await api(`/media/${m.id}`, { method: "DELETE" });
+        toast("Choose the video again: the upload is no longer there.");
+      }
       await reload();
     } catch (e) {
       toast(firstError(e));
@@ -444,11 +492,14 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
     <div className="space-y-4">
       <div className="flex items-baseline justify-between">
         <h2 id="photos-h" className="font-display text-xl font-bold text-ink">
-          Photos
+          Photos & video
         </h2>
-        <p className="text-sm text-muted tabular-nums">{media.length}/10</p>
+        <p className="text-sm text-muted tabular-nums">{photoCount}/10 photos</p>
       </div>
-      <p className="text-sm text-ink-2">The first photo is the cover. Clear, well-lit photos get more enquiries.</p>
+      <p className="text-sm text-ink-2">
+        The first photo is the cover. Clear, well-lit photos get more enquiries. You can add one video of up to a minute:
+        it plays when someone taps it.
+      </p>
 
       {media.length === 0 && queue.length === 0 ? (
         <button
@@ -468,28 +519,37 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
           {media.map((m, i) => (
             <li key={m.id} className="overflow-hidden rounded-xl bg-canvas ring-1 ring-line">
               <div className="relative aspect-[4/5]">
-                {m.state === "ready" && m.src ? (
+                {m.kind === "video" && m.state === "ready" && m.video ? (
+                  <VideoPreview src={m.video.src} poster={m.video.poster} seconds={m.durationSeconds} />
+                ) : m.state === "ready" && m.src ? (
                   // eslint-disable-next-line @next/next/no-img-element -- pre-sized CDN variant
                   <img src={bestSrc(m.src, 480)} alt={m.altText ?? ""} className="size-full object-cover" />
                 ) : m.state === "failed" ? (
                   <div className="flex size-full flex-col items-center justify-center gap-2 p-3 text-center">
-                    <p className="text-xs text-coral-ink">{m.failureReason ?? "This photo couldn't be prepared."}</p>
+                    <p className="text-xs text-coral-ink">
+                      {m.failureReason ?? (m.kind === "video" ? "This video couldn't be prepared." : "This photo couldn't be prepared.")}
+                    </p>
                     {!locked && (
                       <button type="button" onClick={() => retry(m)} className="text-xs font-semibold text-gold-ink underline">
                         Try again
                       </button>
                     )}
                   </div>
+                ) : m.kind === "video" ? (
+                  <div className="flex size-full flex-col items-center justify-center gap-3 p-3 text-center">
+                    <TapeSpinner label="Preparing your video" />
+                    <p className="text-xs text-ink-2">This takes a few minutes. You can leave this page; it carries on.</p>
+                  </div>
                 ) : (
                   <div className="grid size-full place-items-center">
                     <TapeSpinner label="Preparing photo" />
                   </div>
                 )}
-                {i === 0 && <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-on-primary">Cover</span>}
+                {i === firstPhoto && <span className="absolute top-2 left-2 rounded-full bg-primary px-2 py-0.5 text-xs font-semibold text-on-primary">Cover</span>}
                 {!locked && (
                   <button
                     type="button"
-                    aria-label={`Remove photo ${i + 1}`}
+                    aria-label={m.kind === "video" ? "Remove the video" : `Remove photo ${i + 1}`}
                     onClick={() => remove(m)}
                     className="absolute top-2 right-2 grid size-8 place-items-center rounded-full bg-surface/85 text-ink hover:bg-coral-deep hover:text-white"
                   >
@@ -499,6 +559,9 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
               </div>
               {!locked && (
                 <div className="space-y-2 p-2">
+                  {m.kind === "video" ? (
+                    <p className="flex h-9 items-center px-1 text-sm text-ink-2">Video</p>
+                  ) : (
                   <input
                     aria-label={`Describe photo ${i + 1}`}
                     placeholder="Describe the photo"
@@ -507,11 +570,12 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
                     onBlur={(e) => saveAlt(m, e.target.value.trim())}
                     className="h-9 w-full rounded-lg bg-surface px-2 text-sm text-ink ring-1 ring-line outline-none placeholder:text-muted focus:ring-2 focus:ring-focus"
                   />
+                  )}
                   <div className="flex gap-1">
-                    <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move photo ${i + 1} earlier`} className="h-8 flex-1 rounded-lg text-sm font-semibold text-ink-2 ring-1 ring-line hover:text-ink disabled:opacity-30">
+                    <button type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move ${m.kind === "video" ? "the video" : `photo ${i + 1}`} earlier`} className="h-8 flex-1 rounded-lg text-sm font-semibold text-ink-2 ring-1 ring-line hover:text-ink disabled:opacity-30">
                       ←
                     </button>
-                    <button type="button" disabled={i === media.length - 1} onClick={() => move(i, 1)} aria-label={`Move photo ${i + 1} later`} className="h-8 flex-1 rounded-lg text-sm font-semibold text-ink-2 ring-1 ring-line hover:text-ink disabled:opacity-30">
+                    <button type="button" disabled={i === media.length - 1} onClick={() => move(i, 1)} aria-label={`Move ${m.kind === "video" ? "the video" : `photo ${i + 1}`} later`} className="h-8 flex-1 rounded-lg text-sm font-semibold text-ink-2 ring-1 ring-line hover:text-ink disabled:opacity-30">
                       →
                     </button>
                   </div>
@@ -530,7 +594,10 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
                   </button>
                 </>
               ) : (
-                <ScissorsProgress progress={u.progress} label={u.phase === "upload" ? "Uploading" : "Preparing"} />
+                <>
+                  <ScissorsProgress progress={u.progress} label={u.kind === "video" ? "Uploading video" : u.phase === "upload" ? "Uploading" : "Preparing"} />
+                  {u.kind === "video" && <p className="text-center text-xs text-muted">Keep this page open until the upload finishes.</p>}
+                </>
               )}
             </li>
           ))}
@@ -546,11 +613,58 @@ function Photos({ listingId, initial, locked, error }: { listingId: string; init
               </button>
             </li>
           )}
+          {canAddVideo && (
+            <li>
+              <button
+                type="button"
+                onClick={() => videoInput.current?.click()}
+                className="flex aspect-[4/5] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-line px-2 text-center text-ink-2 hover:border-primary hover:text-ink"
+              >
+                <VideoIcon size={24} />
+                <span className="text-sm font-semibold">Add a video</span>
+                <span className="text-xs text-muted">Up to 1 minute</span>
+              </button>
+            </li>
+          )}
         </ol>
       )}
+      {media.length === 0 && queue.length === 0 && canAddVideo && (
+        <button
+          type="button"
+          onClick={() => videoInput.current?.click()}
+          className="flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-semibold text-ink-2 ring-1 ring-line hover:text-ink"
+        >
+          <VideoIcon size={18} />
+          Add a video too (up to 1 minute)
+        </button>
+      )}
       <input ref={input} type="file" accept={ACCEPT} multiple className="sr-only" tabIndex={-1} onChange={(e) => add(e.target.files)} />
+      <input ref={videoInput} type="file" accept={VIDEO_ACCEPT} className="sr-only" tabIndex={-1} onChange={(e) => addVideo(e.target.files)} />
       {note && <p className="text-sm text-gold-ink">{note}</p>}
       {error && <p className="text-sm font-medium text-coral-ink">{error}</p>}
     </div>
+  );
+}
+
+/** The editor's video tile: the poster until tapped, then the video with controls. */
+function VideoPreview({ src, poster, seconds }: { src: string; poster: string; seconds: number | null }) {
+  const [playing, setPlaying] = useState(false);
+  const length = seconds ? clock(seconds) : null;
+  if (playing) {
+    return <video src={src} poster={poster} autoPlay muted playsInline controls className="size-full bg-black object-contain" aria-label="Your video" />;
+  }
+  return (
+    <button type="button" onClick={() => setPlaying(true)} aria-label={`Play your video${length ? `, ${length}` : ""}`} className="group relative size-full bg-black">
+      {/* eslint-disable-next-line @next/next/no-img-element -- compressor-made poster on R2 */}
+      <img src={poster} alt="" className="size-full object-cover" />
+      <span className="absolute inset-0 grid place-items-center">
+        <span className="grid size-12 place-items-center rounded-full bg-black/55 text-white ring-1 ring-white/30 group-hover:bg-black/70">
+          <PlayIcon size={22} />
+        </span>
+      </span>
+      {length && (
+        <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">{length}</span>
+      )}
+    </button>
   );
 }

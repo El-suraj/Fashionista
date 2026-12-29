@@ -1,0 +1,47 @@
+# The video compressor on our own server (Ubuntu, systemd).
+# Install: see README, "Video compressor".
+#   /opt/fashionista/video-worker.mjs   ← pnpm video-worker:build → dist/video-worker.mjs
+#   /etc/fashionista/video.env          ← DATABASE_URL and R2_* (root:fashionista, mode 640)
+[Unit]
+Description=Fashionista video compressor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fashionista
+Group=fashionista
+# CPU and memory caps shared with anything else of ours on this server (fashionista.slice).
+Slice=fashionista.slice
+Nice=10
+WorkingDirectory=/opt/fashionista
+EnvironmentFile=/etc/fashionista/video.env
+ExecStart=/usr/bin/node /opt/fashionista/video-worker.mjs
+Restart=always
+RestartSec=10
+# On stop it finishes the video it's on (a few minutes at most) before exiting.
+TimeoutStopSec=900
+
+# Lock-down: it only needs the network, ffmpeg and its own temp folder.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/fashionista
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

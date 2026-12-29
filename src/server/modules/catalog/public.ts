@@ -3,7 +3,8 @@ import type { Tx } from "../../db/client";
 import type { Storage } from "../../ports";
 import { MEDIA_PUBLIC_BUCKET } from "../../env";
 import { escapeLike, normalizeCity } from "../../lib/text";
-import type { DiscoveryCounts, FeedPage, FeedTab, PublicImage, PublicListing, PublicMakerCard } from "@/lib/types";
+import type { DiscoveryCounts, FeedPage, FeedTab, PublicImage, PublicListing, PublicMakerCard, PublicVideo } from "@/lib/types";
+import { videoUrls } from "../video";
 
 // ---------------------------------------------------------------------------
 // Row → public DTO. This is the ONLY place listing rows become public JSON,
@@ -11,6 +12,7 @@ import type { DiscoveryCounts, FeedPage, FeedTab, PublicImage, PublicListing, Pu
 // ---------------------------------------------------------------------------
 
 type ImageJson = { id: string; alt: string | null; w: number | null; h: number | null; v: Record<string, string> };
+type VideoJson = { id: string; w: number | null; h: number | null; d: number | null; v: Record<string, string>; pos: number };
 
 export type PublicListingRow = {
   id: string;
@@ -32,6 +34,7 @@ export type PublicListingRow = {
   maker_logo: ImageJson | null;
   tags: string[] | null;
   images: ImageJson[] | null;
+  video: VideoJson | null;
   design_title: string | null;
   credited_name: string | null;
   credited_handle: string | null;
@@ -43,6 +46,20 @@ export function toPublicImage(storage: Storage, img: ImageJson): PublicImage {
   const src: Record<string, string> = {};
   for (const [w, key] of Object.entries(img.v ?? {})) src[w] = storage.publicUrl(MEDIA_PUBLIC_BUCKET(), key);
   return { id: img.id, alt: img.alt, width: img.w, height: img.h, src };
+}
+
+export function toPublicVideo(v: VideoJson | null): PublicVideo | null {
+  const urls = v ? videoUrls(v.v) : null;
+  if (!v || !urls) return null;
+  return {
+    id: v.id,
+    src: urls.src,
+    poster: urls.poster,
+    width: v.w,
+    height: v.h,
+    durationSeconds: Math.round((v.d ?? 0) / 100) / 10,
+    position: Number(v.pos),
+  };
 }
 
 export function toPublicListing(storage: Storage, r: PublicListingRow): PublicListing {
@@ -69,6 +86,7 @@ export function toPublicListing(storage: Storage, r: PublicListingRow): PublicLi
       logo: r.maker_logo ? toPublicImage(storage, r.maker_logo) : null,
     },
     images: (r.images ?? []).map((i) => toPublicImage(storage, i)),
+    video: toPublicVideo(r.video),
     design: r.design_title
       ? {
           title: r.design_title,
@@ -97,6 +115,15 @@ function selectPublic(tier: SQL) {
         from media_assets a
         where a.listing_id = l.id and a.state = 'ready' and a.kind = 'image'
       ), '[]'::json) as images,
+      (
+        select json_build_object('id', v.id, 'w', v.width, 'h', v.height, 'd', v.duration_ms, 'v', v.variants,
+          'pos', (select count(*) from media_assets i
+                  where i.listing_id = l.id and i.state = 'ready' and i.kind = 'image'
+                    and (i.sort_order, i.created_at) < (v.sort_order, v.created_at)))
+        from media_assets v
+        where v.listing_id = l.id and v.state = 'ready' and v.kind = 'video'
+        limit 1
+      ) as video,
       d.title as design_title, d.credited_name, cm.handle as credited_handle, cm.display_name as credited_maker_name,
       ${tier} as tier
     from listings l

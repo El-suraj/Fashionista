@@ -6,6 +6,7 @@ import { rateLimit } from "../lib/rate-limit";
 import type { Ctx } from "../ports";
 import { MEDIA_PUBLIC_BUCKET } from "../env";
 import { audit } from "./audit";
+import { videoUrls } from "./video";
 import type { Guest } from "./engagement";
 import { requireMaker, requireModerator, type Actor } from "./makers";
 
@@ -86,6 +87,7 @@ export async function listCases(ctx: Ctx, actor: Actor | null, state: "open" | "
     price_covers: string | null; city: string | null; selling_type: string | null;
     maker_handle: string; maker_name: string; reasons: Record<string, number> | null; details: string[] | null;
     photos: { id: string; alt: string | null; v: Record<string, string> }[] | null;
+    video: Record<string, string> | null;
   }>(sql`
     select c.id, c.state, c.opened_at, c.resolved_at, c.decision_reason,
            l.id as listing_id, l.slug, l.heading, l.description, l.hidden_at,
@@ -94,6 +96,8 @@ export async function listCases(ctx: Ctx, actor: Actor | null, state: "open" | "
            (select json_agg(json_build_object('id', a.id, 'alt', a.alt_text, 'v', a.variants) order by a.sort_order, a.created_at)
               from media_assets a
               where a.listing_id = l.id and a.kind = 'image' and a.state = 'ready' and a.variants is not null) as photos,
+           (select v.variants from media_assets v
+              where v.listing_id = l.id and v.kind = 'video' and v.state = 'ready' limit 1) as video,
            (select json_object_agg(reason, n) from (
               select r.reason, count(*)::int as n from reports r
               where r.listing_id = c.listing_id and r.review_cycle = c.review_cycle group by r.reason) x) as reasons,
@@ -137,6 +141,7 @@ export async function listCases(ctx: Ctx, actor: Actor | null, state: "open" | "
           alt: ph.alt,
           src: Object.fromEntries(Object.entries(ph.v).map(([w, k]) => [w, ctx.storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)])),
         })),
+        video: videoUrls(r.video),
       },
       maker: { handle: r.maker_handle, displayName: r.maker_name },
       reportReasons: r.reasons ?? {},

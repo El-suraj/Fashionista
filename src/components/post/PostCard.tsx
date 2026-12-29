@@ -164,6 +164,7 @@ export function PostCard({
       >
         <Carousel
           images={listing.images}
+          video={listing.video}
           title={title}
           priority={priority}
           onDoubleTap={() => {

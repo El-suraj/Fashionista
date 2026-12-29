@@ -74,11 +74,16 @@ export type ListingStatus = "draft" | "published" | "hidden_for_review" | "remov
 
 export interface OwnerMedia {
   id: string;
+  kind: "image" | "video";
   state: "pending" | "processing" | "ready" | "failed";
   altText: string | null;
   sortOrder: number;
   failureReason: string | null;
+  /** Photos: width → URL. */
   src: Record<string, string> | null;
+  /** Videos, once ready. */
+  video: { src: string; poster: string } | null;
+  durationSeconds: number | null;
 }
 
 export interface OwnerListing {
@@ -166,6 +171,95 @@ export async function waitForAsset(assetId: string, signal?: AbortSignal) {
     await new Promise((r) => setTimeout(r, i < 10 ? 1200 : 3000));
   }
   return { state: "processing" as const, failureReason: null, src: null };
+}
+
+// ---------------------------------------------------------------------------
+// Video upload: reserve → PUT the original straight to R2 (real progress) → confirm.
+// The compressor on our server then takes a few minutes; the editor polls for it.
+// ---------------------------------------------------------------------------
+
+export const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm,video/3gpp,.mp4,.mov,.webm,.3gp";
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+export const MAX_VIDEO_SECONDS = 60;
+
+/** Some phones leave a video's type blank: go by the file name then. */
+export function videoType(f: File): string | null {
+  if (["video/mp4", "video/quicktime", "video/webm", "video/3gpp"].includes(f.type)) return f.type;
+  const ext = f.name.toLowerCase().split(".").pop();
+  return ({ mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", "3gp": "video/3gpp" } as Record<string, string>)[ext ?? ""] ?? null;
+}
+
+/** Length in seconds as the browser reads it, or null if it can't (the server checks anyway). */
+export function readDuration(f: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const v = document.createElement("video");
+    const url = URL.createObjectURL(f);
+    const done = (d: number | null) => {
+      clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      v.removeAttribute("src");
+      resolve(d);
+    };
+    const timer = setTimeout(() => done(null), 8000);
+    v.preload = "metadata";
+    v.muted = true;
+    v.onloadedmetadata = () => done(Number.isFinite(v.duration) ? v.duration : null);
+    v.onerror = () => done(null);
+    v.src = url;
+  });
+}
+
+/** A problem to show before uploading, or null. Returns the length when it could be read. */
+export async function checkVideo(f: File): Promise<{ problem: string | null; type: string | null; duration: number | null }> {
+  const type = videoType(f);
+  if (!type) return { problem: `${f.name}: use an MP4, MOV or WebM video.`, type, duration: null };
+  if (f.size > MAX_VIDEO_BYTES) {
+    return { problem: `${f.name} is larger than 200 MB. Record at 1080p or trim it, then try again.`, type, duration: null };
+  }
+  const duration = await readDuration(f);
+  if (duration != null && duration > MAX_VIDEO_SECONDS + 0.5) {
+    return { problem: `This video is ${Math.round(duration)} seconds. Trim it to ${MAX_VIDEO_SECONDS} seconds or less.`, type, duration };
+  }
+  return { problem: null, type, duration };
+}
+
+export async function uploadVideo(
+  file: File,
+  listingId: string,
+  meta: { type: string; duration: number | null },
+  onProgress: (fraction: number) => void,
+): Promise<string> {
+  const slot = await api<{ assetId: string; uploadUrl: string; contentType: string }>("/media/videos", {
+    method: "POST",
+    json: {
+      listingId,
+      contentType: meta.type,
+      byteSize: file.size,
+      ...(meta.duration != null ? { durationSeconds: Math.round(meta.duration * 10) / 10 } : {}),
+    },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", slot.uploadUrl);
+      // Must match what the link was signed for, or storage refuses it.
+      xhr.setRequestHeader("Content-Type", slot.contentType);
+      xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+      xhr.onload = () =>
+        xhr.status >= 200 && xhr.status < 300
+          ? resolve()
+          : reject(new ApiError(xhr.status, "upload_failed", "The upload didn't finish. Try again."));
+      xhr.onerror = () => reject(new ApiError(0, "network", "The upload was interrupted. Check your connection and try again."));
+      xhr.send(file);
+    });
+    onProgress(1);
+    await api(`/media/${slot.assetId}/complete`, { method: "POST", json: {} });
+  } catch (e) {
+    // Free the post's video slot so the maker can simply try again.
+    await api(`/media/${slot.assetId}`, { method: "DELETE" }).catch(() => {});
+    throw e;
+  }
+  return slot.assetId;
 }
 
 export function firstError(e: unknown): string {

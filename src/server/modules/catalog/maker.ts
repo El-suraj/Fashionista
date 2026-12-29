@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Tx } from "../../db/client";
 import { designs, listings, listingTags, makerProfiles, mediaAssets } from "../../db/schema";
+import { videoUrls } from "../video";
 import { AppError, forbidden, invalid, notFound, type FieldErrors } from "../../errors";
 import { normalizeCity, shortCode, tidyCity } from "../../lib/text";
 import type { Ctx } from "../../ports";
@@ -307,13 +308,17 @@ function toOwnerView(
     updatedAt: l.updatedAt.toISOString(),
     media: media.map((m) => ({
       id: m.id,
+      kind: m.kind,
       state: m.state,
       altText: m.altText,
       sortOrder: m.sortOrder,
       failureReason: m.failureReason,
-      src: m.variants
-        ? Object.fromEntries(Object.entries(m.variants).map(([w, k]) => [w, ctx.storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)]))
-        : null,
+      src:
+        m.kind === "image" && m.variants
+          ? Object.fromEntries(Object.entries(m.variants).map(([w, k]) => [w, ctx.storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)]))
+          : null,
+      video: m.kind === "video" && m.state === "ready" ? videoUrls(m.variants) : null,
+      durationSeconds: m.durationMs == null ? null : Math.round(m.durationMs / 1000),
     })),
   };
 }

@@ -113,6 +113,19 @@ export const CameraIcon = ({ size, ...r }: P) => (
     <circle cx="17.3" cy="6.7" r="0.6" fill="currentColor" />
   </svg>
 );
+/** Solid play triangle, slightly right of centre so it looks centred in a circle. */
+export const PlayIcon = ({ size, ...r }: P) => (
+  <svg {...base(size, r)} fill="currentColor" stroke="none">
+    <path d="M8.5 5.6v12.8a.9.9 0 0 0 1.37.77l10.1-6.4a.9.9 0 0 0 0-1.54L9.87 4.83A.9.9 0 0 0 8.5 5.6Z" />
+  </svg>
+);
+/** Film strip: "add a video". */
+export const VideoIcon = ({ size, ...r }: P) => (
+  <svg {...base(size, r)}>
+    <rect x="3" y="6" width="13" height="12" rx="3" />
+    <path d="m16 10.5 5-3v9l-5-3" />
+  </svg>
+);
 /** Generic WhatsApp-style chat bubble (not the trademark glyph). */
 export const WhatsAppIcon = ({ size, ...r }: P) => (
   <svg {...base(size, r)}>

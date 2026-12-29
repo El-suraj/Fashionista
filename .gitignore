@@ -47,3 +47,6 @@ next-env.d.ts
 !.env.example
 /perf/results/
 /responsive-report/
+
+# video compressor bundle (pnpm video-worker:build)
+/dist

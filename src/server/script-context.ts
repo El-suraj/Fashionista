@@ -2,6 +2,7 @@
 import { config } from "dotenv";
 import { createDb } from "./db/client";
 import type { Ctx } from "./ports";
+import { r2ConfigFromEnv, r2VideoStore } from "./storage/r2";
 import { supabaseStorage } from "./storage/supabase";
 
 config({ path: ".env.local", quiet: true });
@@ -23,6 +24,10 @@ export function scriptCtx(opts: { direct?: boolean; max?: number } = {}) {
   const ctx: Ctx = {
     db,
     storage: supabaseStorage(need("NEXT_PUBLIC_SUPABASE_URL"), need("SUPABASE_SECRET_KEY")),
+    videos: (() => {
+      const cfg = r2ConfigFromEnv();
+      return cfg ? r2VideoStore(cfg) : null;
+    })(),
     siteUrl: process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
     guestSecret: need("GUEST_TOKEN_SECRET"),
     publicChanged: () => {}, // the feed cache lives in the web process; its 45s expiry covers worker changes

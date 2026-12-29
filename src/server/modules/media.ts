@@ -7,6 +7,7 @@ import { MEDIA_ORIGINALS_BUCKET, MEDIA_PUBLIC_BUCKET } from "../env";
 import type { Ctx } from "../ports";
 import { enqueue, type JobRow } from "./jobs";
 import { requireMaker, type Actor } from "./makers";
+import { completeVideoUpload, removeVideoObjects, retryVideo, videoUrls } from "./video";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_PHOTOS_PER_LISTING = 10;
@@ -48,9 +49,12 @@ export async function reserveUpload(ctx: Ctx, actor: Actor | null, raw: unknown)
       if (l.status !== "draft" && l.status !== "published") throw new AppError("conflict", "This post is under review.");
       const [{ n, maxSort }] = await tx.execute<{ n: number; maxSort: number | null }>(sql`
         select count(*)::int as n, max(sort_order) as "maxSort"
-        from media_assets where listing_id = ${input.listingId} and state <> 'failed'`);
+        from media_assets where listing_id = ${input.listingId} and state <> 'failed'
+        and kind = 'image'`);
       if (Number(n) >= MAX_PHOTOS_PER_LISTING) throw invalid({ photos: `Up to ${MAX_PHOTOS_PER_LISTING} photos per post.` });
-      sortOrder = (maxSort ?? -1) + 1;
+      const [{ top }] = await tx.execute<{ top: number | null }>(sql`
+        select max(sort_order) as top from media_assets where listing_id = ${input.listingId} and state <> 'failed'`);
+      sortOrder = Math.max(maxSort ?? -1, top ?? -1) + 1;
     }
     const id = crypto.randomUUID();
     const [row] = await tx
@@ -99,6 +103,7 @@ async function loadOwnedAsset(ctx: Ctx, actor: Actor & { makerId: string }, asse
 export async function completeUpload(ctx: Ctx, actor: Actor | null, assetId: string) {
   requireMaker(actor);
   const a = await loadOwnedAsset(ctx, actor, assetId);
+  if (a.kind === "video") return completeVideoUpload(ctx, a);
   if (a.state === "processing" || a.state === "ready") return { assetId: a.id, state: a.state };
   if (a.state === "failed") throw new AppError("conflict", "This upload failed. Retry processing or upload a new photo.");
 
@@ -123,6 +128,7 @@ export async function completeUpload(ctx: Ctx, actor: Actor | null, assetId: str
 export async function retryProcessing(ctx: Ctx, actor: Actor | null, assetId: string) {
   requireMaker(actor);
   const a = await loadOwnedAsset(ctx, actor, assetId);
+  if (a.kind === "video") return retryVideo(ctx, a);
   if (a.state !== "failed") return { assetId: a.id, state: a.state };
   const stat = await ctx.storage.stat(MEDIA_ORIGINALS_BUCKET(), a.originalKey);
   if (!stat) {
@@ -141,8 +147,13 @@ export async function retryProcessing(ctx: Ctx, actor: Actor | null, assetId: st
 export async function getAssetStatus(ctx: Ctx, actor: Actor | null, assetId: string) {
   requireMaker(actor);
   const a = await loadOwnedAsset(ctx, actor, assetId);
+  if (a.kind === "video") {
+    const urls = a.state === "ready" ? videoUrls(a.variants) : null;
+    return { assetId: a.id, kind: a.kind, state: a.state, failureReason: a.failureReason, src: null, video: urls };
+  }
   return {
     assetId: a.id,
+    kind: a.kind,
     state: a.state,
     failureReason: a.failureReason,
     src: a.variants
@@ -180,10 +191,10 @@ export async function deleteAsset(ctx: Ctx, actor: Actor | null, assetId: string
   await ctx.db.transaction(async (tx) => {
     if (a.listingId) {
       const [l] = await tx.select().from(listings).where(eq(listings.id, a.listingId)).for("update").limit(1);
-      if (l?.status === "published" && a.state === "ready") {
+      if (l?.status === "published" && a.state === "ready" && a.kind === "image") {
         const [{ others }] = await tx.execute<{ others: number }>(sql`
           select count(*)::int as others from media_assets
-          where listing_id = ${a.listingId} and state = 'ready' and id <> ${a.id}`);
+          where listing_id = ${a.listingId} and state = 'ready' and kind = 'image' and id <> ${a.id}`);
         if (Number(others) < 1) throw invalid({ photos: "A live post needs at least one photo. Add another first." });
       }
     }
@@ -191,6 +202,11 @@ export async function deleteAsset(ctx: Ctx, actor: Actor | null, assetId: string
     await tx.delete(mediaAssets).where(eq(mediaAssets.id, a.id));
   });
   // Storage cleanup is best-effort; a lifecycle rule catches anything missed.
+  if (a.kind === "video") {
+    await removeVideoObjects(ctx, a).catch(() => {});
+    if (a.listingId) ctx.publicChanged();
+    return { deleted: true };
+  }
   const variantKeys = Object.values(a.variants ?? {});
   await Promise.allSettled([
     ctx.storage.remove(MEDIA_ORIGINALS_BUCKET(), [a.originalKey]),

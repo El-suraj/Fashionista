@@ -111,3 +111,9 @@ export function bestSrc(src: Record<string, string>, target = 640): string {
 export function spacedPhone(p: string): string {
   return /^\+234\d{10}$/.test(p) ? `+234 ${p.slice(4, 7)} ${p.slice(7, 10)} ${p.slice(10)}` : p;
 }
+
+/** 42 → "0:42", 60 → "1:00". */
+export function clock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}

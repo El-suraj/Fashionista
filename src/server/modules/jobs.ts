@@ -63,6 +63,14 @@ export async function failJob(db: Tx, job: JobRow, error: string, permanent = fa
   return giveUp;
 }
 
+/**
+ * "Still working on it": long jobs (video) call this every few seconds so the stuck-job
+ * sweep, which treats a job locked for 2 minutes as abandoned, leaves them alone.
+ */
+export async function touchJob(db: Tx, id: number) {
+  await db.execute(sql`update jobs set locked_at = now() where id = ${id} and state = 'running'`);
+}
+
 /** Put jobs back in the queue if a worker died mid-run. */
 export async function reclaimStuckJobs(db: Tx, olderThanSeconds = 300) {
   await db.execute(sql`

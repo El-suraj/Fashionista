@@ -40,6 +40,7 @@ interface Case {
     city: string | null;
     price: { kind: PriceKind; amountMinor: number | null; currency: string; covers: PriceCovers } | null;
     photos: { id: string; alt: string | null; src: Record<string, string> }[];
+    video: { src: string; poster: string } | null;
   };
   maker: { handle: string; displayName: string };
   reportReasons: Partial<Record<Reason, number>>;
@@ -363,6 +364,21 @@ function CaseCard({ c, onResolved }: { c: Case; onResolved: () => void }) {
                   <img src={bestSrc(p.src, 120)} alt="" className="size-full object-cover" />
                 </button>
               ))}
+            </div>
+          )}
+          {c.listing.video && (
+            <div className="mt-3">
+              <p className="mb-1 text-sm font-semibold text-ink">Video on this post</p>
+              {/* Staff watch the whole video: it's part of what shoppers saw. Nothing loads until play. */}
+              <video
+                src={c.listing.video.src}
+                poster={c.listing.video.poster}
+                controls
+                muted
+                playsInline
+                preload="none"
+                className="aspect-[4/5] w-full rounded-2xl bg-black object-contain"
+              />
             </div>
           )}
         </div>

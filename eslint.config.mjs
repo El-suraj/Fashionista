@@ -16,6 +16,7 @@ const eslintConfig = defineConfig([
     ".next-*/**",
     // Scratch scripts (gitignored).
     "tests/.tmp/**",
+    "dist/**",
   ]),
 ]);
 

@@ -12,6 +12,21 @@ export interface Storage {
   publicUrl(bucket: string, key: string): string;
 }
 
+/**
+ * Video storage (Cloudflare R2). Originals sit under incoming/ until the compressor
+ * has made the MP4 and poster; it then deletes them.
+ */
+export interface VideoStore {
+  /** A signed PUT URL bound to this exact type and size: R2 refuses anything else. */
+  presignUpload(key: string, contentType: string, byteSize: number): Promise<string>;
+  stat(key: string): Promise<{ size: number; contentType: string | null } | null>;
+  /** Streams the object to a file on disk (videos are too big to hold in memory on a small server). */
+  downloadToFile(key: string, path: string): Promise<void>;
+  uploadFile(key: string, path: string, contentType: string): Promise<void>;
+  remove(keys: string[]): Promise<void>;
+  publicUrl(key: string): string;
+}
+
 /** Sends and checks one-time phone codes (Tier 1): Sendchamp, the free WhatsApp check, or a console stand-in in development and tests. */
 export interface PhoneVerifier {
   readonly name: "console" | "sendchamp" | "whatsapp";
@@ -37,6 +52,8 @@ export interface PhoneVerifier {
 export interface Ctx {
   db: DB;
   storage: Storage;
+  /** Unset when R2 isn't configured: video uploads are then switched off. */
+  videos?: VideoStore | null;
   siteUrl: string;
   guestSecret: string;
   /**
