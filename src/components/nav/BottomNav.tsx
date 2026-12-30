@@ -12,7 +12,7 @@ type Active = "home" | "search" | "makers" | null;
 const ITEMS = [
   { id: "home", href: "/", label: "Home" },
   { id: "search", href: "/search", label: "Search" },
-  { id: "makers", href: "/studio", label: "For makers" },
+  { id: "makers", href: "/studio", label: "Accounts" },
 ] as const;
 
 function activeFor(path: string): Active {
