@@ -90,6 +90,12 @@ function StaffSignOut({ email }: { email: string | null }) {
           {email}
         </span>
       )}
+      <Link
+        href="/studio/profile"
+        className="inline-flex h-10 shrink-0 items-center rounded-full px-4 text-sm font-semibold text-ink ring-1 ring-line hover:bg-canvas"
+      >
+        Account
+      </Link>
       <button
         type="button"
         disabled={busy}
