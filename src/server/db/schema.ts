@@ -12,7 +12,7 @@ export const sellingType = pgEnum("selling_type", ["ready_made", "made_to_order"
 export const priceKind = pgEnum("price_kind", ["fixed", "starting", "quote"]);
 export const priceCovers = pgEnum("price_covers", ["complete_garment", "sewing_labour", "design_embroidery", "pattern"]);
 export const listingTag = pgEnum("listing_tag", ["embroidery", "sewing_patterns"]);
-export const mediaPurpose = pgEnum("media_purpose", ["listing", "logo"]);
+export const mediaPurpose = pgEnum("media_purpose", ["listing", "logo", "banner"]);
 export const mediaKind = pgEnum("media_kind", ["image", "video"]);
 export const mediaState = pgEnum("media_state", ["pending", "processing", "ready", "failed"]);
 export const suggestionState = pgEnum("suggestion_state", ["pending", "approved", "rejected", "hidden"]);
@@ -53,6 +53,7 @@ export const makerProfiles = pgTable("maker_profiles", {
   cityNorm: text("city_norm").notNull(),
   specialties: specialty("specialties").array().notNull(),
   logoAssetId: uuid("logo_asset_id"),
+  bannerAssetId: uuid("banner_asset_id"),
   createdAt: ts("created_at").notNull().defaultNow(),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });

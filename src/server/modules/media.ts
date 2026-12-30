@@ -13,6 +13,10 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_PHOTOS_PER_LISTING = 10;
 export const ACCEPTED_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export const VARIANT_WIDTHS = [320, 640, 1080] as const;
+/** Banners run the full width of the maker page, up to ~1000 px wide on a laptop screen. */
+export const BANNER_WIDTHS = [640, 1080, 1600] as const;
+/** A banner is a wide strip: anything narrower than this looks blurry stretched across a phone. */
+export const MIN_BANNER_WIDTH = 600;
 export const MIN_EDGE_PX = 300;
 export const PROCESS_JOB = "media.process";
 
@@ -25,7 +29,7 @@ const reserveInput = z.discriminatedUnion("purpose", [
     altText: z.string().trim().max(200).optional(),
   }),
   z.object({
-    purpose: z.literal("logo"),
+    purpose: z.enum(["logo", "banner"]),
     contentType: z.enum(ACCEPTED_TYPES, { message: "Use a JPEG, PNG or WebP image." }),
     byteSize: z.number().int().positive().max(MAX_UPLOAD_BYTES, "Images must be 10 MB or smaller."),
   }),
@@ -199,6 +203,7 @@ export async function deleteAsset(ctx: Ctx, actor: Actor | null, assetId: string
       }
     }
     await tx.update(makerProfiles).set({ logoAssetId: null }).where(eq(makerProfiles.logoAssetId, a.id));
+    await tx.update(makerProfiles).set({ bannerAssetId: null }).where(eq(makerProfiles.bannerAssetId, a.id));
     await tx.delete(mediaAssets).where(eq(mediaAssets.id, a.id));
   });
   // Storage cleanup is best-effort; a lifecycle rule catches anything missed.
@@ -259,9 +264,13 @@ export async function processImageJob(ctx: Ctx, job: Pick<JobRow, "payload">) {
   if (Math.min(width, height) < MIN_EDGE_PX) {
     throw new PermanentMediaError(`Photo is too small — at least ${MIN_EDGE_PX}px on the shortest side.`);
   }
+  const banner = a.purpose === "banner";
+  if (banner && width < MIN_BANNER_WIDTH) {
+    throw new PermanentMediaError(`Banner is too small — at least ${MIN_BANNER_WIDTH}px wide.`);
+  }
 
   const variants: Record<string, string> = {};
-  for (const w of VARIANT_WIDTHS) {
+  for (const w of banner ? BANNER_WIDTHS : VARIANT_WIDTHS) {
     // .rotate() applies EXIF orientation; sharp drops all metadata (incl. GPS) by default.
     const out = await sharp(original, { limitInputPixels: 50_000_000 })
       .rotate()
@@ -273,15 +282,40 @@ export async function processImageJob(ctx: Ctx, job: Pick<JobRow, "payload">) {
     variants[String(w)] = key;
   }
 
+  let replaced: string | null = null;
   await ctx.db.transaction(async (tx) => {
     await tx
       .update(mediaAssets)
       .set({ state: "ready", variants, width, height, failureReason: null, updatedAt: new Date() })
       .where(eq(mediaAssets.id, a.id));
-    if (a.purpose === "logo") {
-      await tx.update(makerProfiles).set({ logoAssetId: a.id, updatedAt: new Date() }).where(eq(makerProfiles.id, a.makerId));
+    if (a.purpose === "logo" || a.purpose === "banner") {
+      const [before] = await tx
+        .select({ logo: makerProfiles.logoAssetId, banner: makerProfiles.bannerAssetId })
+        .from(makerProfiles)
+        .where(eq(makerProfiles.id, a.makerId))
+        .for("update")
+        .limit(1);
+      replaced = (a.purpose === "logo" ? before?.logo : before?.banner) ?? null;
+      await tx
+        .update(makerProfiles)
+        .set(a.purpose === "logo" ? { logoAssetId: a.id, updatedAt: new Date() } : { bannerAssetId: a.id, updatedAt: new Date() })
+        .where(eq(makerProfiles.id, a.makerId));
     }
   });
+  // The logo or banner this one replaced: delete it and its files, so old images don't pile up.
+  if (replaced && replaced !== a.id) await removeReplacedImage(ctx, replaced).catch(() => {});
+}
+
+async function removeReplacedImage(ctx: Ctx, assetId: string) {
+  const [old] = await ctx.db
+    .delete(mediaAssets)
+    .where(and(eq(mediaAssets.id, assetId), inArray(mediaAssets.purpose, ["logo", "banner"])))
+    .returning();
+  if (!old) return;
+  await Promise.allSettled([
+    ctx.storage.remove(MEDIA_ORIGINALS_BUCKET(), [old.originalKey]),
+    ctx.storage.remove(MEDIA_PUBLIC_BUCKET(), Object.values(old.variants ?? {})),
+  ]);
 }
 
 /** Called by the worker when a job has permanently failed. Draft stays untouched. */

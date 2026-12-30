@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { Column } from "@/components/layout/Column";
+import { BannerUpload } from "@/components/studio/BannerUpload";
 import { ChangePassword } from "@/components/studio/ChangePassword";
 import { ContactsForm } from "@/components/studio/ContactsForm";
 import { QuietButton } from "@/components/studio/fields";
@@ -47,6 +48,12 @@ export function ProfileSettings() {
                   {me.profile && (
                     <Panel id="logo" title="Logo">
                       <LogoUpload me={me} onDone={refresh} />
+                    </Panel>
+                  )}
+
+                  {me.profile && (
+                    <Panel id="banner" title="Banner" note="The wide picture across the top of your page.">
+                      <BannerUpload me={me} onDone={refresh} />
                     </Panel>
                   )}
 

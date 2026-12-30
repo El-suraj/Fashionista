@@ -6,6 +6,7 @@ import { SPECIALTY_CHIP, SPECIALTY_LABEL } from "@/lib/format";
 import type { PublicContactOption, PublicMakerProfile } from "@/lib/types";
 import { BackHeader } from "@/components/nav/TopBar";
 import { Avatar } from "@/components/ui/Avatar";
+import { Cover } from "@/components/maker/Cover";
 import {
   CameraIcon,
   CheckIcon,
@@ -32,9 +33,11 @@ export async function generateMetadata({
     alternates: { canonical: `/m/${p.handle}` },
     openGraph: {
       type: "profile",
-      images: p.logo
-        ? [{ url: p.logo.src["640"] ?? Object.values(p.logo.src)[0] }]
-        : [],
+      images: p.banner
+        ? [{ url: p.banner.src["1080"] ?? Object.values(p.banner.src)[0] }]
+        : p.logo
+          ? [{ url: p.logo.src["640"] ?? Object.values(p.logo.src)[0] }]
+          : [],
     },
   };
 }
@@ -100,13 +103,15 @@ function ProfileHeader({ p }: { p: PublicMakerProfile }) {
   const links = p.otherLinks.filter((l) => /^https?:\/\//i.test(l.href));
   return (
     <section aria-label="About this maker" className="pb-5">
-      {/* A strip of woven cloth as the cover */}
-      <div
-        aria-hidden="true"
-        className="selvedge h-20 lg:h-36 lg:rounded-2xl"
+      <Cover
+        banner={p.banner}
+        logo={p.logo}
+        priority
+        className="lg:rounded-2xl"
       />
       <div className="px-4 lg:flex lg:gap-10 lg:px-10">
-        <div className="-mt-11 lg:-mt-16">
+        {/* relative: keeps the logo circle in front of the cover it overlaps */}
+        <div className="relative -mt-11 lg:-mt-16">
           <span className="inline-block rounded-full bg-surface p-1">
             <span className="lg:hidden">
               <Avatar name={p.displayName} logo={p.logo} size={84} ring />

@@ -231,6 +231,7 @@ export async function getPublicProfile(
     specialties: string[];
     phone_verified: boolean;
     logo: { id: string; alt: string | null; w: number | null; h: number | null; v: Record<string, string> } | null;
+    banner: { id: string; alt: string | null; w: number | null; h: number | null; v: Record<string, string> } | null;
     post_count: number;
   }>(sql`
     select m.id, m.handle, m.display_name, m.city_display, m.specialties::text[] as specialties,
@@ -238,10 +239,14 @@ export async function getPublicProfile(
            case when lm.id is null then null
                 else json_build_object('id', lm.id, 'alt', lm.alt_text, 'w', lm.width, 'h', lm.height, 'v', lm.variants)
            end as logo,
+           case when bm.id is null then null
+                else json_build_object('id', bm.id, 'alt', bm.alt_text, 'w', bm.width, 'h', bm.height, 'v', bm.variants)
+           end as banner,
            (select count(*)::int from listings l where l.maker_id = m.id and l.status = 'published') as post_count
     from maker_profiles m
     join accounts a on a.id = m.account_id
     left join media_assets lm on lm.id = m.logo_asset_id and lm.state = 'ready'
+    left join media_assets bm on bm.id = m.banner_asset_id and bm.state = 'ready'
     where m.handle = ${handle}
     limit 1`);
   const m = rows[0];
@@ -249,17 +254,15 @@ export async function getPublicProfile(
 
   const contacts = await getContacts(ctx.db, m.id);
   const listings = await queryFeed(ctx.db, ctx.storage, { makerHandle: m.handle, cursor, limit: 24 });
-  const logo = m.logo
-    ? {
-        id: m.logo.id,
-        alt: m.logo.alt,
-        width: m.logo.w,
-        height: m.logo.h,
-        src: Object.fromEntries(
-          Object.entries(m.logo.v).map(([w, k]) => [w, ctx.storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)]),
-        ),
-      }
-    : null;
+  const image = (i: NonNullable<typeof m.logo>) => ({
+    id: i.id,
+    alt: i.alt,
+    width: i.w,
+    height: i.h,
+    src: Object.fromEntries(Object.entries(i.v).map(([w, k]) => [w, ctx.storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)])),
+  });
+  const logo = m.logo ? image(m.logo) : null;
+  const banner = m.banner ? image(m.banner) : null;
 
   return {
     handle: m.handle,
@@ -268,6 +271,7 @@ export async function getPublicProfile(
     specialties: m.specialties as PublicMakerProfile["specialties"],
     phoneVerified: m.phone_verified,
     logo,
+    banner,
     contacts: publicContactOptions(contacts),
     otherLinks: contacts
       .filter((c) => c.kind === "other_link")
@@ -303,19 +307,17 @@ export async function getMe(db: Tx, actor: Actor | null, storage?: Ctx["storage"
   const r = rows[0];
   if (!r) return null;
   const contacts = r.profile ? await getContacts(db, r.profile.id) : [];
-  let logoSrc: Record<string, string> | null = null;
-  if (storage && r.profile?.logoAssetId) {
-    const [logo] = await db
+  const readySrc = async (assetId: string | null | undefined): Promise<Record<string, string> | null> => {
+    if (!storage || !assetId) return null;
+    const [img] = await db
       .select({ variants: mediaAssets.variants })
       .from(mediaAssets)
-      .where(and(eq(mediaAssets.id, r.profile.logoAssetId), eq(mediaAssets.state, "ready")))
+      .where(and(eq(mediaAssets.id, assetId), eq(mediaAssets.state, "ready")))
       .limit(1);
-    if (logo?.variants) {
-      logoSrc = Object.fromEntries(
-        Object.entries(logo.variants).map(([w, k]) => [w, storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)]),
-      );
-    }
-  }
+    if (!img?.variants) return null;
+    return Object.fromEntries(Object.entries(img.variants).map(([w, k]) => [w, storage.publicUrl(MEDIA_PUBLIC_BUCKET(), k)]));
+  };
+  const [logoSrc, bannerSrc] = await Promise.all([readySrc(r.profile?.logoAssetId), readySrc(r.profile?.bannerAssetId)]);
   return {
     role: r.role,
     email: r.email,
@@ -331,6 +333,8 @@ export async function getMe(db: Tx, actor: Actor | null, storage?: Ctx["storage"
           specialties: r.profile.specialties,
           logoAssetId: r.profile.logoAssetId,
           logoSrc,
+          bannerAssetId: r.profile.bannerAssetId,
+          bannerSrc,
         }
       : null,
     contacts,

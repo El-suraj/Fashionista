@@ -110,6 +110,8 @@ export interface PublicMakerProfile {
   specialties: Specialty[];
   phoneVerified: boolean;
   logo: PublicImage | null;
+  /** Wide photo across the top of the page. Without one, the page uses the logo. */
+  banner: PublicImage | null;
   contacts: PublicContactOption[];
   otherLinks: { label: string; href: string }[];
   postCount: number;

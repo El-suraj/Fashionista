@@ -117,7 +117,7 @@ test("staff reach Account from the review desk and change their password", async
     }
 
     await page.goto("/moderation");
-    await page.getByRole("link", { name: "Account" }).click();
+    await page.getByRole("link", { name: "Account", exact: true }).click();
     await page.waitForURL((u) => u.pathname === "/studio/profile");
     await expect(page.getByRole("heading", { name: "Your account" })).toBeVisible();
     // Staff see only the account settings: no phone check or maker page.

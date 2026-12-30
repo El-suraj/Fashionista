@@ -22,6 +22,8 @@ export interface Me {
     specialties: Specialty[];
     logoAssetId: string | null;
     logoSrc: Record<string, string> | null;
+    bannerAssetId: string | null;
+    bannerSrc: Record<string, string> | null;
   } | null;
   contacts: { kind: "whatsapp" | "phone" | "instagram" | "other_link"; value: string }[];
   canPublish: boolean;
@@ -138,7 +140,7 @@ export function checkFile(f: File): string | null {
   return null;
 }
 
-type Reserve = { purpose: "listing"; listingId: string } | { purpose: "logo" };
+type Reserve = { purpose: "listing"; listingId: string } | { purpose: "logo" } | { purpose: "banner" };
 
 export async function uploadImage(file: File, target: Reserve, onProgress: (fraction: number) => void): Promise<string> {
   const slot = await api<{ assetId: string; uploadUrl: string }>("/media/uploads", {
