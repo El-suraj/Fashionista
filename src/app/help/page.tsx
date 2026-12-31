@@ -7,7 +7,7 @@ import { OutsideApp } from "@/components/ui/OutsideApp";
 
 /** The Android app's download (an APK built on Expo). ANDROID_APP_URL points it at a newer build. */
 const ANDROID_APP_URL =
-  process.env.ANDROID_APP_URL || "https://expo.dev/artifacts/eas/q_ERYDuo9zsCYZa_ipINxzmDz7BV5VE5vgG3dmz0kCw.apk";
+  process.env.ANDROID_APP_URL || "https://expo.dev/artifacts/eas/35ZeNf5btTzEKKtlMJMs_pTzxDpmuinIThFRelRUUvY.apk";
 
 export const metadata: Metadata = {
   title: "Help & support",

@@ -11,8 +11,11 @@ import { BackHandler, Linking, Pressable, Share, StyleSheet, Text, View } from "
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { WebView as RNWebView, type WebViewMessageEvent, type WebViewNavigation, type WebViewProps } from "react-native-webview";
 
-const SITE_URL: string = (Constants.expoConfig?.extra?.siteUrl as string | undefined) ?? "https://fashionista-kohl.vercel.app";
+const SITE_URL: string = (Constants.expoConfig?.extra?.siteUrl as string | undefined) ?? "https://www.fashionista.com.ng";
 const SITE = new URL(SITE_URL);
+// The site answers on all of these (the bare domain redirects to www; the vercel.app address is the
+// original one), so a page on any of them stays in the app instead of opening the browser.
+const OUR_HOSTS = new Set([SITE.host, "www.fashionista.com.ng", "fashionista.com.ng", "fashionista-kohl.vercel.app"]);
 const PAGE = "#010d1a"; // the site's page colour, so the system bars blend in
 const INK = "#f4f6fb";
 const MUTED = "#9aa8bd";
@@ -29,7 +32,7 @@ function isOurs(url: string) {
   if (url.startsWith("about:") || url.startsWith("blob:") || url.startsWith("data:")) return true;
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && u.host === SITE.host;
+    return u.protocol === "https:" && OUR_HOSTS.has(u.host);
   } catch {
     return false;
   }
