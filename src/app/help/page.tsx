@@ -361,6 +361,9 @@ export default function HelpPage() {
               )}
             </ul>
           )}
+          <p className="mt-4 text-sm text-muted">
+            How we handle your information: <Link href="/privacy" className="font-semibold text-gold-ink hover:underline">Privacy policy</Link>
+          </p>
         </Section>
       </div>
     </div>
