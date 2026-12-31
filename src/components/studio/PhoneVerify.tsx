@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "@/lib/api";
 import { spacedPhone } from "@/lib/format";
 import type { Me } from "@/lib/studio";
@@ -15,12 +15,18 @@ interface WhatsAppCheck {
   code: string;
   number: string;
   link: string;
+  /** Meta's Cloud API confirms it within seconds; otherwise our team does. */
+  auto?: boolean;
 }
+
+/** How long the page keeps checking by itself after the code is shown. */
+const WATCH_MINUTES = 15;
 
 /**
  * Tier 1 verification. The number is never shown publicly. Two ways, chosen by the server:
  *   code      we text a 6-digit code and the maker types it in.
- *   whatsapp  the maker sends us a code on WhatsApp and our team confirms it (free to run).
+ *   whatsapp  the maker sends us a code on WhatsApp (free to run). It's confirmed automatically when
+ *             the WhatsApp Cloud API is connected (the page notices by itself), otherwise by our team.
  */
 export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void | Promise<void> }) {
   const [changing, setChanging] = useState(false);
@@ -66,6 +72,53 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
       alive = false;
     };
   }, [open, mode, me.phoneVerified]);
+
+  /** Has the WhatsApp check gone through? quiet: polling, so say nothing unless something changed. */
+  const checking = useRef(false);
+  const checkWhatsApp = useCallback(
+    async (quiet: boolean) => {
+      if (!check || checking.current) return;
+      checking.current = true;
+      try {
+        const { me: now } = await api<{ me: Me | null }>("/me");
+        if (now?.phoneVerified && now.verifiedPhone === check.phone) {
+          toast("Phone verified");
+          setChanging(false);
+          setStep("phone");
+          setCheck(null);
+          await onVerified();
+          return;
+        }
+        const { pending } = await api<{ pending: WhatsAppCheck | null }>("/me/phone/code");
+        if (!pending) {
+          setStep("phone");
+          setCheck(null);
+          setError("This check was turned down or ran out. Start again, and send the code from WhatsApp on the number you enter.");
+          return;
+        }
+        if (!quiet) toast(check.auto ? "Not received yet. Send the code on WhatsApp, then wait a few seconds." : "Not confirmed yet. Our team will get to it soon.");
+      } finally {
+        checking.current = false;
+      }
+    },
+    [check, onVerified],
+  );
+
+  // With automatic checks, watch for the confirmation: every few seconds while the page is visible,
+  // and straight away when the maker comes back from WhatsApp.
+  useEffect(() => {
+    if (step !== "whatsapp" || !check?.auto) return;
+    const until = Date.now() + WATCH_MINUTES * 60_000;
+    const tick = () => {
+      if (document.visibilityState === "visible" && Date.now() < until) checkWhatsApp(true).catch(() => {});
+    };
+    const timer = setInterval(tick, 4000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [step, check, checkWhatsApp]);
 
   if (me.phoneVerified && !changing) {
     return (
@@ -152,36 +205,23 @@ export function PhoneVerify({ me, onVerified }: { me: Me; onVerified: () => void
         <WhatsAppIcon size={20} aria-hidden="true" />
         Open WhatsApp
       </a>
-      <p className="text-sm text-ink-2">
-        The message is ready in a chat with {spacedPhone(check.number)}; just tap send. Our team checks it, usually within a day, and this page shows
-        &ldquo;Tier 1 complete&rdquo; once they have. The code works for 3 days.
-      </p>
+      {check.auto ? (
+        <p className="text-sm text-ink-2" aria-live="polite">
+          The message is ready in a chat with {spacedPhone(check.number)}; just tap send. This page updates by itself a few seconds after it arrives.
+          The code works for 3 days.
+        </p>
+      ) : (
+        <p className="text-sm text-ink-2">
+          The message is ready in a chat with {spacedPhone(check.number)}; just tap send. Our team checks it, usually within a day, and this page shows
+          &ldquo;Tier 1 complete&rdquo; once they have. The code works for 3 days.
+        </p>
+      )}
       <FormError error={error} />
       <div className="flex flex-wrap gap-2">
         <QuietButton
           type="button"
           disabled={busy}
-          onClick={() =>
-            run(async () => {
-              const { me: now } = await api<{ me: Me | null }>("/me");
-              if (now?.phoneVerified && now.verifiedPhone === check.phone) {
-                toast("Phone verified");
-                setChanging(false);
-                setStep("phone");
-                setCheck(null);
-                await onVerified();
-                return;
-              }
-              const { pending } = await api<{ pending: WhatsAppCheck | null }>("/me/phone/code");
-              if (!pending) {
-                setStep("phone");
-                setCheck(null);
-                setError("This check was turned down or ran out. Start again, and send the code from WhatsApp on the number you enter.");
-                return;
-              }
-              toast("Not confirmed yet. Our team will get to it soon.");
-            })
-          }
+          onClick={() => run(() => checkWhatsApp(false))}
         >
           {busy ? <TapeSpinner label="Checking" /> : "Check again"}
         </QuietButton>

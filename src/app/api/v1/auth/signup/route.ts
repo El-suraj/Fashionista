@@ -3,7 +3,7 @@ import { route } from "@/server/http";
 import { supabaseAuth } from "@/server/auth";
 import { AppError, invalid } from "@/server/errors";
 import { rateLimit } from "@/server/lib/rate-limit";
-import { emailField, passwordField } from "@/server/lib/credentials";
+import { authReturnBase, emailField, passwordField } from "@/server/lib/credentials";
 import { ensureAccount, getActorByAuthUser, getMe } from "@/server/modules/makers";
 
 /**
@@ -11,14 +11,14 @@ import { ensureAccount, getActorByAuthUser, getMe } from "@/server/modules/maker
  * If the Supabase project asks people to confirm their email, no session starts
  * yet: the answer says so and the confirmation link finishes sign-up.
  */
-export const POST = route(async (req, h) => {
+export const POST = route(async (_req, h) => {
   const { email, password } = z.object({ email: emailField, password: passwordField }).parse(await h.body());
   if (h.ip) await rateLimit(h.ctx.db, `signup:ip:${h.ip}`, 10, 3600);
   const supabase = await supabaseAuth();
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { emailRedirectTo: `${req.nextUrl.origin}/auth/callback?next=/studio` },
+    options: { emailRedirectTo: `${authReturnBase(h.ctx.siteUrl)}/auth/callback?next=/studio` },
   });
   if (error) {
     if (error.code === "user_already_exists" || error.code === "email_exists") {

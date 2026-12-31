@@ -9,6 +9,7 @@ import { normalizePhone } from "../lib/text";
 import { rateLimit } from "../lib/rate-limit";
 import type { Ctx, PhoneVerifier } from "../ports";
 import { maskPhone } from "../phone/console";
+import { codeIn } from "../phone/whatsapp-cloud";
 import { audit } from "./audit";
 import { recordVerifiedPhone, requireModerator, type Actor } from "./makers";
 
@@ -78,7 +79,7 @@ export async function startPhoneVerification(ctx: Ctx, verifier: PhoneVerifier |
 function whatsappStep(inbound: NonNullable<PhoneVerifier["inbound"]>, reference: string) {
   const code = inbound.revealCode(reference);
   if (!code) return undefined;
-  return { code, number: inbound.number, link: inbound.link(code) };
+  return { code, number: inbound.number, link: inbound.link(code), auto: inbound.auto };
 }
 
 /**
@@ -137,6 +138,84 @@ export async function confirmPhoneVerification(ctx: Ctx, verifier: PhoneVerifier
   await recordVerifiedPhone(ctx.db, actor.accountId, row.phone);
   await ctx.db.delete(phoneVerifications).where(eq(phoneVerifications.accountId, actor.accountId));
   return { phone: row.phone };
+}
+
+// ---------------------------------------------------------------------------
+// Automatic side of the WhatsApp check (Meta's Cloud API forwards the maker's message)
+// ---------------------------------------------------------------------------
+
+export type WhatsAppOutcome =
+  /** The message came from the number of a waiting check and held its code: the phone is verified. */
+  | { result: "verified"; accountId: string; phone: string }
+  /** That number is already verified (a repeat delivery, or the maker sent it twice). Nothing to do. */
+  | { result: "already_verified" }
+  /** No waiting check for the number the message came from (often: sent from a different phone). */
+  | { result: "no_check" }
+  /** A waiting check for this number, but the message's code isn't its code (an old code, a typo). */
+  | { result: "wrong_code" }
+  /** The number is verified on another account. */
+  | { result: "taken" }
+  /** No 6-digit code in the message: ordinary chat, left for a person to read. */
+  | { result: "no_code" }
+  /** WhatsApp didn't include the sender's number (a username user), so it can't be matched. Staff confirm it. */
+  | { result: "no_number" };
+
+/**
+ * A message reached our WhatsApp number. WhatsApp only delivers from a number that passed its own
+ * registration, so a message from the number a maker entered, holding that check's code, proves they
+ * hold the number: verify it straight away. Safe to call twice with the same message.
+ */
+export async function confirmFromWhatsApp(ctx: Ctx, verifier: PhoneVerifier | null, msg: { from: string | null; text: string }): Promise<WhatsAppOutcome> {
+  if (!verifier?.inbound) throw new AppError("conflict", "WhatsApp checks aren't switched on.");
+  const code = codeIn(msg.text, CODE_LENGTH);
+  if (!code) return { result: "no_code" };
+  if (!msg.from) return { result: "no_number" };
+  const phone = normalizePhone(`+${msg.from}`);
+  if (!phone) return { result: "no_check" };
+
+  const waiting = await ctx.db
+    .select({ accountId: phoneVerifications.accountId, reference: phoneVerifications.reference })
+    .from(phoneVerifications)
+    .where(and(eq(phoneVerifications.phone, phone), like(phoneVerifications.reference, "wa.%"), gt(phoneVerifications.expiresAt, sql`now()`)));
+  if (!waiting.length) {
+    const verified = await ctx.db.select({ id: accounts.id }).from(accounts).where(eq(accounts.verifiedPhone, phone)).limit(1);
+    return verified.length ? { result: "already_verified" } : { result: "no_check" };
+  }
+
+  let match: (typeof waiting)[number] | undefined;
+  for (const w of waiting) if (await verifier.confirm(w.reference, code)) match = w;
+  if (!match) return { result: "wrong_code" };
+  const accountId = match.accountId;
+
+  try {
+    await ctx.db.transaction(async (tx) => {
+      await recordVerifiedPhone(tx, accountId, phone);
+      await tx.delete(phoneVerifications).where(eq(phoneVerifications.accountId, accountId));
+      await audit(tx, { actorAccountId: null, action: "phone.verified", entity: "account", entityId: accountId, data: { phone: maskPhone(phone), via: "whatsapp-auto" } });
+    });
+  } catch (e) {
+    if (e instanceof AppError && e.fields?.phone) return { result: "taken" };
+    throw e;
+  }
+  return { result: "verified", accountId, phone };
+}
+
+/** What to say back in the chat, if anything. Kept short: it's a WhatsApp message. */
+export function whatsappReplyFor(outcome: WhatsAppOutcome): string | null {
+  switch (outcome.result) {
+    case "verified":
+      return "✅ Your phone is verified on Fashionista. Your studio page now shows \"Tier 1 complete\".";
+    case "no_check":
+      return "We couldn't find a phone check for this number. On Fashionista, enter this same number, then send the new code from this WhatsApp.";
+    case "wrong_code":
+      return "That code doesn't match your latest phone check. Send the code your Fashionista studio is showing now.";
+    case "taken":
+      return "This number is already verified on another Fashionista account. Reply here if you need help.";
+    case "no_number":
+      return "Thanks! Our team will confirm your phone check shortly.";
+    default:
+      return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

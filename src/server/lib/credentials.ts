@@ -29,3 +29,13 @@ export function passwordChangeError(error: AuthError): AppError {
   }
   return new AppError("bad_request", "We couldn't change your password. Please try again.");
 }
+
+/**
+ * Where links in sign-up and reset emails send people back to: the site's own configured address
+ * (NEXT_PUBLIC_SITE_URL), not the address the request seemed to come from. A request's own origin
+ * can read as an internal or local host, and Supabase only honours return addresses on its
+ * Redirect URLs list; anything else falls back to the project's Site URL.
+ */
+export function authReturnBase(siteUrl: string): string {
+  return siteUrl.replace(/\/+$/, "");
+}

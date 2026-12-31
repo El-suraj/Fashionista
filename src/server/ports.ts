@@ -37,6 +37,11 @@ export interface PhoneVerifier {
   readonly inbound?: {
     /** Our WhatsApp number, e.g. +2348030000000. */
     number: string;
+    /**
+     * True when Meta's WhatsApp Cloud API forwards incoming messages to us (WHATSAPP_APP_SECRET is set),
+     * so a check passes by itself seconds after the maker sends it. Staff confirm anything it can't match.
+     */
+    auto: boolean;
     /** The code for a reference, to show the maker again. Null if the reference isn't ours. */
     revealCode(reference: string): string | null;
     /** A link that opens WhatsApp with the message ready to send. */

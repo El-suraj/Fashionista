@@ -7,10 +7,13 @@ import type { PhoneVerifier } from "../ports";
  * the review desk. WhatsApp only works on a number that received WhatsApp's own registration
  * code, so a message from that number shows the maker holds it.
  *
+ * With the WhatsApp Cloud API connected (auto), our webhook reads the message and confirms it
+ * at once; staff only handle what it can't match.
+ *
  * The code is worked out from a random salt and the phone number, so only the salt is stored
  * and the maker can be shown the same code again after a reload.
  */
-export function whatsappPhoneVerifier(opts: { secret: string; number: string }): PhoneVerifier {
+export function whatsappPhoneVerifier(opts: { secret: string; number: string; auto?: boolean }): PhoneVerifier {
   const digits = opts.number.replace(/\D/g, "");
   if (digits.length < 8) throw new Error("WHATSAPP_VERIFY_NUMBER must be a full phone number, e.g. +2348030000000.");
 
@@ -28,6 +31,7 @@ export function whatsappPhoneVerifier(opts: { secret: string; number: string }):
     name: "whatsapp",
     inbound: {
       number: `+${digits}`,
+      auto: opts.auto ?? false,
       revealCode(reference) {
         const r = parse(reference);
         return r ? codeFor(r.salt, r.phone, r.length) : null;

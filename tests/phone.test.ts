@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { AppError } from "@/server/errors";
 import { getActorByAuthUser } from "@/server/modules/makers";
 import {
+  confirmFromWhatsApp,
   confirmPhoneCheck,
   confirmPhoneVerification,
   declinePhoneCheck,
@@ -10,10 +11,13 @@ import {
   MAX_TRIES,
   phoneCheckStatus,
   startPhoneVerification,
+  whatsappReplyFor,
 } from "@/server/modules/phone";
 import { consolePhoneVerifier } from "@/server/phone/console";
 import { SmsProviderError, sendchampPhoneVerifier } from "@/server/phone/sendchamp";
 import { whatsappPhoneVerifier } from "@/server/phone/whatsapp";
+import { codeIn, inboundTexts, sendWhatsAppReply, validMetaSignature } from "@/server/phone/whatsapp-cloud";
+import { createHmac } from "node:crypto";
 import type { PhoneVerifier } from "@/server/ports";
 import { closeDb, makeMaker, makeModerator, testCtx, wipe } from "./helpers";
 
@@ -313,5 +317,161 @@ describe("WhatsApp phone check (maker sends the code, staff confirm)", () => {
     const actor = await unverifiedMaker();
     const err = await startPhoneVerification(ctx, wa(), actor, verified_phone).catch((e) => e);
     expect(fieldError(err, "phone")).toMatch(/already verified/);
+  });
+});
+
+describe("Automatic WhatsApp check (Meta's Cloud API forwards the message)", () => {
+  const wa = () => whatsappPhoneVerifier({ secret: "test-secret-test-secret-test-secret", number: "+234 801 000 0000", auto: true });
+  const msg = (from: string | null, text: string) => ({ from, text });
+  const verifiedPhone = async (accountId: string) =>
+    (await ctx.db.execute<{ verified_phone: string | null }>(sql`select verified_phone from accounts where id = ${accountId}`))[0].verified_phone;
+
+  it("tells the studio the check is automatic", async () => {
+    const actor = await unverifiedMaker();
+    const r = await startPhoneVerification(ctx, wa(), actor, "08031112222");
+    expect(r.whatsapp?.auto).toBe(true);
+    expect((await phoneCheckStatus(ctx, wa(), actor)).pending).toMatchObject({ auto: true });
+  });
+
+  it("a message from the maker's number with the code verifies them at once, and a repeat is harmless", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "0803 111 2222");
+    const out = await confirmFromWhatsApp(ctx, v, msg("2348031112222", `Fashionista phone check: ${r.whatsapp!.code}`));
+    expect(out).toEqual({ result: "verified", accountId: actor.accountId, phone: "+2348031112222" });
+    expect(await verifiedPhone(actor.accountId)).toBe("+2348031112222");
+    expect(await ctx.db.execute(sql`select 1 from phone_verifications where account_id = ${actor.accountId}`)).toHaveLength(0);
+    const audits = await ctx.db.execute<{ data: { via: string } }>(sql`select data from audit_events where action = 'phone.verified' and entity_id = ${actor.accountId}`);
+    expect(audits[0].data.via).toBe("whatsapp-auto");
+
+    // Meta retries deliveries: the same message again changes nothing and gets no reply.
+    const again = await confirmFromWhatsApp(ctx, v, msg("2348031112222", `Fashionista phone check: ${r.whatsapp!.code}`));
+    expect(again).toEqual({ result: "already_verified" });
+    expect(whatsappReplyFor(again)).toBeNull();
+  });
+
+  it("the right code from a different number does not verify (it must come from the number entered)", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    const out = await confirmFromWhatsApp(ctx, v, msg("2348039998888", `Fashionista phone check: ${r.whatsapp!.code}`));
+    expect(out.result).toBe("no_check");
+    expect(await verifiedPhone(actor.accountId)).toBeNull();
+    expect(whatsappReplyFor(out)).toMatch(/same number/);
+  });
+
+  it("the maker's number with a wrong or old code does not verify", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    const out = await confirmFromWhatsApp(ctx, v, msg("2348031112222", `Fashionista phone check: ${wrong(r.whatsapp!.code)}`));
+    expect(out.result).toBe("wrong_code");
+    expect(await verifiedPhone(actor.accountId)).toBeNull();
+  });
+
+  it("an expired check does not verify", async () => {
+    const actor = await unverifiedMaker();
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    await ctx.db.execute(sql`update phone_verifications set expires_at = now() - interval '1 minute' where account_id = ${actor.accountId}`);
+    const out = await confirmFromWhatsApp(ctx, v, msg("2348031112222", r.whatsapp!.code));
+    expect(out.result).toBe("no_check");
+    expect(await verifiedPhone(actor.accountId)).toBeNull();
+  });
+
+  it("with no sender number (a WhatsApp username user) it leaves the check for staff", async () => {
+    const actor = await unverifiedMaker();
+    const staff = await makeModerator(ctx);
+    const v = wa();
+    const r = await startPhoneVerification(ctx, v, actor, "08031112222");
+    expect((await confirmFromWhatsApp(ctx, v, msg(null, r.whatsapp!.code))).result).toBe("no_number");
+    expect(await listPhoneChecks(ctx, staff)).toHaveLength(1);
+    await confirmPhoneCheck(ctx, v, staff, actor.accountId, { code: r.whatsapp!.code }); // staff can still confirm
+    expect(await verifiedPhone(actor.accountId)).toBe("+2348031112222");
+  });
+
+  it("ordinary chat without a code is left alone", async () => {
+    const out = await confirmFromWhatsApp(ctx, wa(), msg("2348031112222", "Hello, how do I add photos?"));
+    expect(out.result).toBe("no_code");
+    expect(whatsappReplyFor(out)).toBeNull();
+  });
+
+  it("when two accounts wait on the same number, only the one whose code was sent is verified", async () => {
+    const a = await unverifiedMaker();
+    const b = await unverifiedMaker();
+    const v = wa();
+    await startPhoneVerification(ctx, v, a, "08031112222");
+    const rb = await startPhoneVerification(ctx, v, b, "08031112222");
+    const out = await confirmFromWhatsApp(ctx, v, msg("2348031112222", rb.whatsapp!.code));
+    expect(out).toMatchObject({ result: "verified", accountId: b.accountId });
+    expect(await verifiedPhone(a.accountId)).toBeNull();
+  });
+
+  it("is refused when WhatsApp checks are off", async () => {
+    const err = await confirmFromWhatsApp(ctx, verifier, msg("2348031112222", "123456")).catch((e) => e);
+    expect((err as AppError).code).toBe("conflict");
+  });
+});
+
+describe("WhatsApp Cloud API helpers", () => {
+  const secret = "app-secret";
+  const sign = (body: string) => "sha256=" + createHmac("sha256", secret).update(body).digest("hex");
+  const payload = (messages: unknown[]) => ({
+    object: "whatsapp_business_account",
+    entry: [{ id: "WABA", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { display_phone_number: "2348010000000", phone_number_id: "PNID" }, messages } }] }],
+  });
+
+  it("accepts only Meta's signature of the exact body", () => {
+    const body = JSON.stringify(payload([]));
+    expect(validMetaSignature(body, sign(body), secret)).toBe(true);
+    expect(validMetaSignature(body + " ", sign(body), secret)).toBe(false);
+    expect(validMetaSignature(body, sign(body), "other-secret")).toBe(false);
+    expect(validMetaSignature(body, null, secret)).toBe(false);
+    expect(validMetaSignature(body, "sha256=zz", secret)).toBe(false);
+    expect(validMetaSignature(body, sign(body).replace("sha256=", ""), secret)).toBe(false);
+  });
+
+  it("reads text messages and skips everything else", () => {
+    const texts = inboundTexts(
+      payload([
+        { from: "2348031112222", id: "wamid.1", timestamp: "1", type: "text", text: { body: "Fashionista phone check: 123456" } },
+        { from: "2348031112222", id: "wamid.2", timestamp: "1", type: "image", image: { id: "x" } },
+        { from_user_id: "NG.123", id: "wamid.3", timestamp: "1", type: "text", text: { body: "654321" } },
+      ]),
+    );
+    expect(texts).toEqual([
+      { id: "wamid.1", from: "2348031112222", text: "Fashionista phone check: 123456", phoneNumberId: "PNID" },
+      { id: "wamid.3", from: null, text: "654321", phoneNumberId: "PNID" },
+    ]);
+    expect(inboundTexts({ object: "page", entry: [] })).toEqual([]);
+    expect(inboundTexts(null)).toEqual([]);
+    expect(inboundTexts({ object: "whatsapp_business_account", entry: [{ changes: [{ field: "statuses", value: {} }] }] })).toEqual([]);
+  });
+
+  it("finds the 6-digit code in a message", () => {
+    expect(codeIn("Fashionista phone check: 123456")).toBe("123456");
+    expect(codeIn("123456")).toBe("123456");
+    expect(codeIn("code 12345")).toBeNull();
+    expect(codeIn("call 08031112222")).toBeNull();
+    expect(codeIn("no code here")).toBeNull();
+  });
+
+  it("replies through the Graph API, and a failed reply never throws", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const ok = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response("{}", { status: 200 });
+    }) as unknown as typeof fetch;
+    await sendWhatsAppReply({ token: "tok", phoneNumberId: "PNID", to: "2348031112222", text: "hi", fetchImpl: ok });
+    expect(calls[0].url).toMatch(/^https:\/\/graph\.facebook\.com\/v\d+\.\d+\/PNID\/messages$/);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ messaging_product: "whatsapp", to: "2348031112222", type: "text", text: { body: "hi" } });
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe("Bearer tok");
+
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = (async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+    await expect(sendWhatsAppReply({ token: "tok", phoneNumberId: "PNID", to: "1", text: "hi", fetchImpl: failing })).resolves.toBeUndefined();
+    err.mockRestore();
   });
 });
